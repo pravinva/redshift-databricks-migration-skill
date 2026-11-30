@@ -1,0 +1,4 @@
+#!/bin/bash
+# shim: python -m venv is broken in lakebox (no ensurepip); delegate venv creation to uv
+if [ "$1" = "-m" ] && [ "$2" = "venv" ]; then exec /usr/local/bin/uv venv --clear --seed --python /usr/bin/python3.12 "${@: -1}"; fi
+exec /usr/bin/python3.12 "$@"

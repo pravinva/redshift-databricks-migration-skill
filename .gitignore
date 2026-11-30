@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.DS_Store
+.venv/
+*.env
+!config.env.example
+state.env
+.migration_env

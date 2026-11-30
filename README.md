@@ -1,0 +1,201 @@
+# Redshift → Databricks migration skill
+
+An agent skill that runs an autonomous, end-to-end migration from **Amazon Redshift** to **Databricks**. It works on any Redshift database. It discovers the estate from the catalog, converts the SQL, moves the data into Unity Catalog, and then proves the result matches the source, object by object.
+
+It is designed to run inside a **lakebox**, a Databricks-hosted sandbox, orchestrated by **Omnigent**. The agent drives the whole lifecycle from there against live systems: it provisions or reads the source, converts, moves data, reconciles, reports and tears down. It plans each phase, acts through standard tools (AWS CLI, `psycopg2`, the Databricks CLI and APIs, `sqlglot`, the Lakebridge CLI), checks the result and fixes its own errors before moving on. Omnigent memory carries rules and defects from one run into the next.
+
+It follows the [Agent Skills](https://docs.claude.com/en/docs/claude-code/skills) layout (`SKILL.md` plus supporting files), so you can load it into Claude Code or any agent that reads `SKILL.md`. The scripts also work standalone.
+
+## What it does
+
+| Area | What the skill provides |
+|---|---|
+| **Discovery** | Reads the live Redshift catalog and builds a manifest (schemas, tables, rows, keys, code objects, unsupported items) that drives every later phase. |
+| **Conversion** | A tested rule playbook (v5, 30 rule families on top of `sqlglot`) converts DDL, views, materialized views, CTAS, procedures, UDFs and ETL scripts to Databricks SQL. A quality gate checks that every counted Redshift construct matched a rule. Anything the rules can't convert goes to a review queue. |
+| **dbt output** | Optionally packages the converted SQL as a `dbt-databricks` project (sources, models, tests, macros) and creates a Databricks job that runs it. Models keep the original schema and table names, so reconciliation applies unchanged. |
+| **Data movement** | `UNLOAD` to Parquet, relay through a Unity Catalog volume, `COPY INTO` Delta tables. |
+| **Reconciliation** | Installs and drives the **Lakebridge CLI** unattended, running reconcile as serverless jobs (one `for_each` fan-out). An independent exact reconciler and a schema/type check run alongside it. |
+| **Reporting** | Generators for an object inventory, an activity report (PDF) and a reference architecture (HTML). |
+| **Simulation** | Builds a synthetic Redshift estate from a Lakebridge Analyzer report when you have no cluster to migrate. |
+
+## Repository layout
+
+```
+.
+├── SKILL.md                  # Agent instructions: phases, approval gates, definition of done
+├── config.env.example        # Copy to $MIG_DIR/config.env and fill in
+├── references/
+│   ├── playbook_v5.md        # Conversion rules (Redshift semantics vs Databricks)
+│   ├── lakebridge.md         # Running Lakebridge reconcile unattended, known issues
+│   ├── environment.md        # Environment notes (lakebox, workspace, AWS)
+│   └── benchmark_run.md      # Results of one full run, as a benchmark
+└── scripts/
+    ├── discover.py           # Phase 1: catalog → manifest
+    ├── convert_v5.py         # Phase 2: convert + quality gate + review queue
+    ├── tests/                # Rule tests (run on both engines)
+    ├── dbt_scaffold.py       # Phase 2c: dbt project generator
+    ├── dbt_job.py            # Phase 2d: create/run the Databricks dbt job
+    ├── dbt_results.py        # dbt run summary for the report
+    ├── phase4_unload.py      # Phase 4: Redshift → S3 Parquet
+    ├── phase5_load.py        # Phase 5: Parquet → Delta via UC volume
+    ├── phase_etl.py          # Phase 6: create views, MVs, UDFs, procedures
+    ├── lakebridge_setup.sh   # Phase 7: install Lakebridge, apply workarounds
+    ├── lakebridge_describe_patch.diff
+    ├── lb_driver.py · lb_config.py · lb_fanout_job.py · lb_results.py
+    ├── uc_connection.py      # Secret scope + Unity Catalog connection
+    ├── reconcile_exact.py    # Phase 8: independent row-level cross-check
+    ├── schema_check.py       # Phase 8: column type check
+    ├── report/               # Inventory generator and example report generators
+    └── simulate/             # Optional: build a synthetic estate from an Analyzer report
+```
+
+## Where it runs
+
+| Component | Role |
+|---|---|
+| **Omnigent** | Orchestrates the migration agent, holds the session and its memory, and provides the terminal where the user writes credentials. |
+| **Lakebox** | The Databricks-hosted sandbox the agent works in (Python 3.12, `uv`, `sqlglot`, `psycopg2`). It has no `ensurepip`, so `lakebridge_setup.sh` shims `python -m venv` to `uv`. |
+| **Databricks workspace** | Unity Catalog, serverless jobs and a SQL warehouse. The agent works under the workspace identity and governance. |
+| **AWS** | The Redshift source, the unload bucket and the IAM role. |
+
+The scripts are plain Python and shell, so they also run from any machine with the same prerequisites, but the lakebox workarounds (`lakebridge_setup.sh`, `_orgid_header.py`, `env.sh`) are written for the lakebox environment.
+
+## Prerequisites
+
+- A Databricks workspace with Unity Catalog, a SQL warehouse, and serverless jobs, and a lakebox to run the agent in (orchestrated by Omnigent).
+- AWS access to the Redshift cluster, an S3 bucket for unloads, and an IAM role on the cluster that can write to it.
+- A Redshift database user with read access to the schemas in scope and to `svv_table_info` / `stv_mv_info`.
+- Python 3.12 and [`uv`](https://github.com/astral-sh/uv).
+- The Databricks CLI, and the AWS CLI for the unload bucket and (in simulate mode) provisioning.
+
+## Install
+
+Clone it into your agent's skills directory:
+
+```bash
+git clone https://github.com/pravinva/redshift-databricks-migration-skill.git \
+  ~/.claude/skills/redshift-databricks-migration
+```
+
+`SKILL.md` refers to the scripts as `$SK`, which is `~/.claude/skills/redshift-databricks-migration/scripts`. If you install somewhere else, set `SK` accordingly.
+
+## Use it in Omnigent
+
+These steps run the skill from an Omnigent session on a lakebox. The Omnigent commands are the CLI's documented entry points; run `omnigent --help` and `omnigent <command> --help` for the options in your version.
+
+1. **Get Omnigent and sign in.** Install Omnigent, run `omnigent setup` once, then authenticate with your Omnigent server:
+   ```bash
+   omnigent login <omnigent-server-url>
+   ```
+   For a Databricks-hosted server this opens a browser sign-in to the workspace.
+
+2. **Put the skill on the machine where the agent runs.** The agent works on the lakebox, so install the skill there, not just on your laptop:
+   ```bash
+   git clone https://github.com/pravinva/redshift-databricks-migration-skill.git \
+     ~/.claude/skills/redshift-databricks-migration
+   ```
+   The Claude Code harness loads skills from `~/.claude/skills/`. If you use a different harness, copy the skill to the location that harness reads.
+
+3. **Make sure the lakebox is a registered host.** The lakebox must be registered with your Omnigent server so sessions can run on it:
+   ```bash
+   omnigent host <omnigent-server-url> --background
+   ```
+
+4. **Start a session on the lakebox.** From the lakebox, launch the Claude harness against your server:
+   ```bash
+   omnigent claude --server <omnigent-server-url>
+   ```
+   Or start a one-shot session with a first prompt:
+   ```bash
+   omnigent run --harness claude --server <omnigent-server-url> \
+     -p "Use the redshift-databricks-migration skill to migrate <cluster> to Databricks"
+   ```
+
+5. **Tell the agent what to migrate.** Give it the Redshift endpoint, the schemas in scope, the target catalog, and whether you want raw Databricks SQL or dbt output. For example:
+   > Use the redshift-databricks-migration skill. Source: Redshift cluster `<endpoint>`, database `<db>`, schemas `<a,b>`. Target catalog `<catalog>`. Deliver the result as a dbt project and job. Stop at each approval gate.
+
+   With no cluster to migrate, ask it to run in simulate mode from a Lakebridge Analyzer report.
+
+6. **Write your credentials in an Omnigent terminal.** When the agent reaches the credentials gate, create the two files yourself in a terminal resource of the session. The agent never writes or prints them:
+   ```bash
+   umask 077; cat > ~/.migration_env     # DATABRICKS_HOST, DATABRICKS_TOKEN, AWS keys
+   ```
+   Redshift credentials go in `$MIG_DIR/state.env` (`REDSHIFT_HOST`, `RS_DB`, `RS_USER`, `RS_PASS`, `IAM_ROLE`, `BUCKET`), also mode 600.
+
+7. **Approve the gates as the agent reaches them.** It stops and asks before it uses credentials, changes network access (it gives you the serverless egress `/32` addresses to allow), creates AWS or Databricks resources, moves data (after you confirm scope), applies the Lakebridge `DESCRIBE` patch, or deletes anything.
+
+8. **Resume if the session ends.** Long runs can span sessions. Pick up where you left off:
+   ```bash
+   omnigent claude --resume            # interactive picker
+   omnigent claude --resume <conv_id>  # a specific conversation
+   ```
+
+9. **Review the outputs and save the learnings.** The agent produces the inventory, activity report and reference architecture, and writes new rules and defects to Omnigent memory at `/projects/autonomous-migration/redshift-runbook-learnings` so the next run starts with them.
+
+## Quick start
+
+```bash
+export MIG_DIR=~/migration-<name> SK=~/.claude/skills/redshift-databricks-migration/scripts
+mkdir -p $MIG_DIR && cp $SK/../config.env.example $MIG_DIR/config.env   # fill in
+
+uv venv ~/mig-venv && uv pip install --python ~/mig-venv/bin/python \
+  psycopg2-binary sqlglot requests pyyaml pexpect pytest openpyxl weasyprint
+uv venv ~/dbt-venv && uv pip install --python ~/dbt-venv/bin/python "dbt-databricks>=1.9"   # dbt output only
+
+cd $MIG_DIR && source $SK/env.sh
+python $SK/discover.py          # Phase 1: discover the estate and write the manifest
+python $SK/convert_v5.py        # Phase 2: convert, then check the gate and review queue
+pytest -q $SK/tests/test_v5_rules.py
+```
+
+Credentials never go in this repo or in `config.env`. Put them in `~/.migration_env` (`DATABRICKS_HOST`, `DATABRICKS_TOKEN`, AWS keys) and `$MIG_DIR/state.env` (Redshift connection), both mode 600.
+
+## The phases
+
+| # | Phase | Command | Done when |
+|---|---|---|---|
+| 1 | Discover | `discover.py` | Manifest written; scope confirmed |
+| 2 | Convert | `convert_v5.py` | 0 parse failures, gate clean, review queue empty |
+| 2b | Rule tests | `pytest tests/test_v5_rules.py` | Pass on both engines |
+| 2c–2d | dbt (optional) | `dbt_scaffold.py`, `dbt_job.py create` | Project parses; job exists |
+| 3 | Target setup | catalog, util schema, volume, UDFs | Exists |
+| 4 | Unload | `phase4_unload.py` | Every table unloaded |
+| 5 | Load | `phase5_load.py` | 0 row-count mismatches |
+| 6 | Code objects | `phase_etl.py tgt` or `dbt build` | All views, UDFs, procedures created |
+| 7 | Lakebridge | `lakebridge_setup.sh`, `lb_*.py` | Every object OK |
+| 8 | Cross-check | `reconcile_exact.py`, `schema_check.py` | All PASS |
+| 9 | Report | `report/inventory.py` plus write-ups | Uploaded and linked |
+
+`SKILL.md` has the full detail for each phase, including the review-queue workflow and the dbt output design.
+
+## Safety model
+
+The skill is built to stop and ask before anything consequential. The agent must get approval for:
+
+1. **Credentials.** The user supplies them; the agent never prints them.
+2. **Network changes.** Lakebridge reads Redshift from serverless compute. The agent gives you the egress `/32` addresses to allow (or you agree PrivateLink / VPC peering). It never edits a security group without approval.
+3. **Resources it creates.** Bucket, role, catalog, connection, secret scope, jobs.
+4. **Scope.** It shows the discovery summary and confirms what is in scope before moving data.
+5. **Tool patches and teardown.** Including the Lakebridge `DESCRIBE` patch and any deletion.
+
+The source Redshift cluster is treated as read-only: catalog queries, `SELECT` and `UNLOAD` only.
+
+## Definition of done
+
+Every object in scope is either **migrated and verified** (Lakebridge OK, cross-check PASS, schema check clean) or **listed as excluded** with a reason and the user's agreement. Failed or skipped steps are reported with their output, never rounded up to a pass.
+
+## Known issues the skill works around
+
+- **Lakebridge schema lookup is slow on large metastores.** It reads `information_schema`, which can take minutes per table. `lakebridge_describe_patch.diff` switches that path to `DESCRIBE TABLE` and cut the median from minutes to seconds in testing. Apply it only with approval, and consider proposing it upstream.
+- **Lakebridge's schema check doesn't accept `TIMESTAMP_NTZ` targets.** Run reconcile in data mode and validate types with `schema_check.py`.
+- **`dbt-databricks` lists tables through `information_schema`,** which is slow at scale. The generated dbt project overrides the listing to avoid it.
+- **Redshift-specific behaviour** (`LISTAGG`, `ADD_MONTHS`, DST hours, window `SUM` result types, `INITCAP`) is covered by playbook rules and verified by tests that run the same inputs on both engines. See `references/playbook_v5.md`.
+
+## Benchmark
+
+`references/benchmark_run.md` records one full run on a simulated 43-application estate (1,007 tables, 220 ETL objects): 1,227 of 1,227 objects reconciled, 1,784,716 rows matched, 0 type mismatches across 26,389 columns, and 398 rule tests passing on both engines. Treat it as a benchmark, not a target.
+
+## Notes
+
+- The files under `scripts/report/examples/` are example report generators from that benchmark run. They show the layout and branding to reuse and read their numbers from a run's result files. Write the text from your own run's results.
+- `scripts/simulate/` is only for when there is no cluster to migrate. It provisions real AWS resources, so run `phase9_teardown.sh` when you finish.
