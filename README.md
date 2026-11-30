@@ -15,7 +15,7 @@ It follows the [Agent Skills](https://docs.claude.com/en/docs/claude-code/skills
 | **dbt output** | Optionally packages the converted SQL as a `dbt-databricks` project (sources, models, tests, macros) and creates a Databricks job that runs it. Models keep the original schema and table names, so reconciliation applies unchanged. |
 | **Data movement** | `UNLOAD` to Parquet, relay through a Unity Catalog volume, `COPY INTO` Delta tables. |
 | **Reconciliation** | Installs and drives the **Lakebridge CLI** unattended, running reconcile as serverless jobs (one `for_each` fan-out). An independent exact reconciler and a schema/type check run alongside it. |
-| **Reporting** | Generators for an object inventory, an activity report (PDF) and a reference architecture (HTML). |
+| **Reporting** | Generators for an object inventory, an activity report (PDF) and a reference architecture (HTML), plus an example interactive reconciliation report. |
 | **Simulation** | Builds a synthetic Redshift estate from a Lakebridge Analyzer report when you have no cluster to migrate. |
 
 ## Repository layout
@@ -29,6 +29,9 @@ It follows the [Agent Skills](https://docs.claude.com/en/docs/claude-code/skills
 │   ├── lakebridge.md         # Running Lakebridge reconcile unattended, known issues
 │   ├── environment.md        # Environment notes (lakebox, workspace, AWS)
 │   └── benchmark_run.md      # Results of one full run, as a benchmark
+├── docs/
+│   ├── example_reconciliation_report.html   # Example report (synthetic data), open in a browser
+│   └── example_reconciliation_report.png    # Screenshot used in this README
 └── scripts/
     ├── discover.py           # Phase 1: catalog → manifest
     ├── convert_v5.py         # Phase 2: convert + quality gate + review queue
@@ -167,6 +170,27 @@ Credentials never go in this repo or in `config.env`. Put them in `~/.migration_
 | 9 | Report | `report/inventory.py` plus write-ups | Uploaded and linked |
 
 `SKILL.md` has the full detail for each phase, including the review-queue workflow and the dbt output design.
+
+## Example reconciliation report
+
+Phase 8 and the report phase produce a reconciliation report like the one below. This is an example built from synthetic data: the applications, object names and counts are made up, and a real run fills them in from its own result files.
+
+![Example reconciliation report: all objects reconcile, with Lakebridge, exact cross-check, column type and dbt parity results per application](docs/example_reconciliation_report.png)
+
+The report shows the result at the top (every object reconciled, the dbt job's nodes passing, dbt outputs identical to the reconciled objects), the pipeline from Redshift to reconcile, and a step view you can switch through:
+
+| Step | What it shows |
+|---|---|
+| 1. Source | The Redshift applications in scope: schemas, tables, rows, ETL objects, procedures |
+| 2. Convert | Playbook rules, quality gate, parse failures and rule tests |
+| 3. Load | Tables and rows loaded into Unity Catalog, and the dbt sources |
+| 4. dbt job | The dbt project and Databricks job: result, nodes passed, models, tests, job definition, issues fixed |
+| 5. Lakebridge | Per-application Lakebridge reconcile results |
+| 6. Cross-check | Exact cross-check, column type check and dbt parity, per application |
+| 7. Objects | Every object with its result in each check, searchable and filterable |
+| 8. Method | Defects found and fixed, and the limits of the checks |
+
+Open [`docs/example_reconciliation_report.html`](docs/example_reconciliation_report.html) in a browser (download it first; GitHub shows HTML as source) to click through the steps. It is a single self-contained file: the page renders itself from a JSON block of results at the top, so a real run can reuse the same layout by swapping in its own data. The generators in `scripts/report/examples/` show how the other reports are built.
 
 ## Safety model
 
