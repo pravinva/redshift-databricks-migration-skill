@@ -3,7 +3,7 @@ name: redshift-databricks-migration
 description: Run an autonomous, end-to-end Amazon Redshift → Databricks migration for any Redshift estate (one or many servers) - discover the estate from the catalog, build a dependency graph with datashares and BI/scheduler metadata, plan domain-based waves, trace column-level lineage, convert DDL, views, materialized views, procedures, UDFs and ETL scripts to Databricks SQL or to a dbt project in the customer's conventions, move the data into Unity Catalog, reconcile every object with the Lakebridge CLI, an exact cross-check and an in-database SHA-256/MD5 hash comparison, and produce the readiness package, inventory and reports. Also simulates an estate when there is no cluster to migrate.
 ---
 
-# Redshift → Databricks autonomous migration
+# Redshift → dbt on Databricks: autonomous migration
 
 The skill works on any Redshift database. Nothing in it assumes particular schemas, tables, keys or object counts.
 - The **manifest** (`estate/manifest.json`) drives every phase. `discover.py` builds it from the live catalog.
