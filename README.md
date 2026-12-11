@@ -1,6 +1,6 @@
 # Redshift → dbt on Databricks: migration skill
 
-An agent skill that runs an autonomous, end-to-end migration from **Amazon Redshift** to **dbt on Databricks**: Redshift SQL becomes a dbt project (dbt-databricks) in your conventions, run by a Databricks job, with the data in Unity Catalog. It works on any Redshift estate, from one database to many servers connected by datashares. It discovers the estate from the catalog, plans the migration in domain-based waves, traces column-level lineage, converts the SQL into a dbt project in your conventions (or plain Databricks SQL if you prefer), moves the data into Unity Catalog, and then proves the result matches the source, object by object, with Lakebridge, an exact cross-check and an in-database hash comparison.
+An agent skill that runs an autonomous, end-to-end migration from **Amazon Redshift** to **dbt on Databricks**: Redshift SQL becomes a dbt project (dbt-databricks) in your conventions, run by a Databricks job (or delivered through your own CI to dbt Cloud, with no Databricks job in production), with the data in Unity Catalog. It works on any Redshift estate, from one database to many servers connected by datashares. It discovers the estate from the catalog, plans the migration in domain-based waves, traces column-level lineage, converts the SQL into a dbt project in your conventions (or plain Databricks SQL if you prefer), moves the data into Unity Catalog, and then proves the result matches the source, object by object, with Lakebridge, an exact cross-check and an in-database hash comparison.
 
 It is designed to run inside a **lakebox**, a Databricks-hosted sandbox, but any Linux machine that can reach Redshift and the workspace works. The agent drives the whole lifecycle against live systems: it reads the source, converts, moves data, reconciles, reports and tears down. Every step is a script; the agent plans each phase, runs the scripts (AWS CLI, `psycopg2`, the Databricks CLI and APIs, `sqlglot`, dbt, the Lakebridge CLI), checks the result, fixes its own errors and stops for approval at each gate.
 
@@ -15,6 +15,7 @@ It follows the [Agent Skills](https://docs.claude.com/en/docs/claude-code/skills
 | **Column-level lineage** | Parses Redshift's own view, CTAS, procedure and UDF definitions into column-to-column dependencies (direct, derived, aggregate, filter), across datashares, and on into the dbt models. Interactive explorer. No data read. |
 | **Conversion** | A tested rule playbook (v5, 30 rule families on top of `sqlglot`) converts DDL, views, materialized views, CTAS, procedures, UDFs and ETL scripts to Databricks SQL. A quality gate checks that every counted Redshift construct matched a rule. Anything the rules can't convert goes to a review queue. |
 | **dbt output** | Packages the converted SQL as a `dbt-databricks` project (sources, models, tests, macros) and creates a Databricks job that runs it. Models keep the original schema and table names, so reconciliation applies unchanged. |
+| **CI / dbt Cloud delivery** | For customers who deploy dbt through their own pipeline: generates a dbt Cloud job definition as code and opens a pull request in the customer's repository instead of creating a Databricks job, keeping the customer's own CI config. |
 | **Data movement** | `UNLOAD` to Parquet, relay through a Unity Catalog volume, `COPY INTO` Delta tables. |
 | **Reconciliation** | Installs and drives the **Lakebridge CLI** unattended, running reconcile as serverless jobs (one `for_each` fan-out). An independent exact reconciler, a schema/type check and column statistics run alongside it. |
 | **Hash comparison** | Each engine hashes its own rows (SHA-256 or MD5) over the same canonical text; only counts and hashes leave either system. Differences are narrowed to rows and columns and named as format-only (trailing blanks, empty vs NULL, case, float digits, sub-millisecond) or real. Proven against a table with planted defects. |
@@ -43,6 +44,9 @@ It follows the [Agent Skills](https://docs.claude.com/en/docs/claude-code/skills
     ├── tests/                # Rule tests (run on both engines)
     ├── dbt_scaffold.py       # Phase 2c: dbt project generator
     ├── dbt_job.py            # Phase 2d: create/run the Databricks dbt job
+    ├── dbt_cloud_job.py      # alternative to dbt_job.py: dbt Cloud job as code, run it, pull results
+    ├── git_pr.py             # deliver the project as a branch + pull request instead of a Databricks job
+    ├── deploy.yml.example    # config for dbt_cloud_job.py / git_pr.py (repo, CI, scheduler, dbt Cloud)
     ├── dbt_results.py        # dbt run summary for the report
     ├── phase4_unload.py      # Phase 4: Redshift → S3 Parquet
     ├── phase5_load.py        # Phase 5: Parquet → Delta via UC volume

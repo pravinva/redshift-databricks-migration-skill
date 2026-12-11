@@ -1,0 +1,28 @@
+# Copy to $MIG_DIR/deploy.yml when the customer deploys dbt through CI to dbt Cloud (git_pr.py, dbt_cloud_job.py,
+# report/examples/dbt_cloud_flow.py). Tokens never go here: BITBUCKET_TOKEN / GITHUB_TOKEN / DBT_CLOUD_TOKEN come from ~/.migration_env.
+repo:
+  provider: bitbucket-server            # bitbucket-server | bitbucket-cloud | github | none (push only)
+  url: https://bitbucket.example.com/scm/DATA/dbt-claims-migration.git
+  api: https://bitbucket.example.com    # bitbucket-server REST base
+  project: DATA                         # Bitbucket project key / Bitbucket Cloud workspace / GitHub owner
+  slug: dbt-claims-migration
+  base_branch: main
+  project_dir: .                        # where the dbt project sits in the repository
+  keep_from_template: [Jenkinsfile, "jenkins/*", "ci/*", .sqlfluff, .sqlfluffignore, .pre-commit-config.yaml]
+  reviewers: []
+ci:
+  name: Jenkins                         # label only (diagram, PR text); the customer's pipeline does the checks
+  checks: [sqlfluff lint, dbt deps, dbt parse / compile, "dbt build --select state:modified+", dbt_project_evaluator]
+scheduler:
+  name: Control-M                       # label only; it starts the dbt Cloud job through the API
+dbt_cloud:
+  host: https://cloud.getdbt.com        # or the account's regional / single-tenant URL
+  account_id: <account id>
+  project_id: <project id>
+  environment_id: <deployment environment id, e.g. the non-production test environment>
+  jobs_format: jobs-as-code             # jobs-as-code (dbt-jobs-as-code YAML) | terraform (dbtcloud_job)
+  job_name_pattern: "{project}_deploy_wave_{wave}"
+  threads: 8
+  target_name: prod
+  generate_docs: true
+  custom_environment_variables: []

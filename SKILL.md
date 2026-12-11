@@ -171,6 +171,28 @@ unless the scripts are supplied (`--sql-dir`).
   `CAST(decimal AS STRING)` gives `0E-12` for zero; rounding doubles to 9 places hides 1e-10 differences. Doubles above ~1e15 compare to 15 digits only.
 - `report/poc_recon_report.py` writes a standalone page for datashares, lineage and hashing; `gate1_package.py` includes the same tabs.
 
+## Delivering through CI to dbt Cloud, instead of a Databricks job
+Some customers deploy dbt through their own pipeline (for example Jenkins) to dbt Cloud, which then runs the project against a Databricks SQL
+warehouse through its own connection; no Databricks job runs dbt in production (Databricks jobs are still used during the migration, for Lakebridge).
+Everything up to the finished, reconciled dbt project is unchanged. Use this instead of `dbt_job.py` / Phase 2d:
+1. Copy `deploy.yml.example` to `$MIG_DIR/deploy.yml` and fill in `repo` (provider, clone URL, project/slug, `base_branch`, `keep_from_template`),
+   `dbt_cloud` (account/project/environment ids) and, for documentation only, `ci` and `scheduler`.
+2. `python $SK/dbt_cloud_job.py generate --project dbt/<name> [--wave N] [--format jobs-as-code|terraform]` writes the job definition into the
+   project (`dbt_cloud/jobs.yml` or `.tf`), one job per wave, with every trigger (`github_webhook`, `schedule`, `on_merge`) off: the customer's
+   scheduler starts the job through the API, the same way it would have called a Databricks job.
+3. `python $SK/git_pr.py --project dbt/<name> --branch migration/wave-N --title "..." [--template <repo>] [--dry-run]` clones the repository,
+   creates or reuses the feature branch (never the base branch, never a force-push), copies in the project, and opens the pull request on
+   Bitbucket Server, Bitbucket Cloud or GitHub. Files matching `repo.keep_from_template` (the customer's `Jenkinsfile`, `.sqlfluff`, pre-commit
+   config) are never overwritten; `--template` seeds a repository that has no dbt project yet. Credentials: `BITBUCKET_TOKEN` / `GITHUB_TOKEN`,
+   environment only. Always `--dry-run` first on a new config.
+4. The customer's CI runs its own checks on the pull request; a passing pipeline is the merge gate. After merge, dbt Cloud deploys from the base
+   branch; nothing is pushed there directly.
+5. To test a run, or to pull results back for the report: `dbt_cloud_job.py find --name <job>`, `trigger --job-id N [--wait]`,
+   `status --run-id N`, `artifacts --run-id N --path run_results.json` (then `dbt_results.py` on the downloaded file, same as a local run).
+   `DBT_CLOUD_TOKEN` (a service token), environment only.
+6. `report/examples/dbt_cloud_flow.py <out.html>` writes the branded deployment-flow diagram for this path (same style as `arch_v2.py`): the
+   lakebox steps, the pull request and CI, the dbt Cloud job, and the Databricks target, with the "no Databricks job runs dbt" point called out.
+
 ## Reports
 - With dbt output, include `dbt_results.json` (models succeeded and failed, test pass rate) and link the dbt job.
 - `report/inventory.py`: generic inventory of every Redshift object and its Databricks equivalent (HTML, XLSX, CSV, SQL package) from the manifest and result files.
