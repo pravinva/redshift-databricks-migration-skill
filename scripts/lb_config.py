@@ -42,11 +42,36 @@ def put(path, content):
     dbsql.api("POST", "/api/2.0/workspace/import", json={"path": path, "format": "AUTO", "overwrite": True,
               "content": base64.b64encode(content.encode()).decode()})
 base_yml = yaml.safe_load(dbsql.api("GET", "/api/2.0/workspace/export", params={"path": f"{ME}/.lakebridge/reconcile.yml", "direct_download": "true"}, raw=True))
+def _swap():
+    """Multi-cluster: reconcile.yml was configured once (lb_driver.py on one server). Point each folder at this folder's server
+    by swapping the other servers' UC connection names and database names for this one's (LB_BASE_CONN / LB_BASE_DB override)."""
+    m = {}
+    if os.environ.get("CLUSTER"):
+        import multicluster as MC
+        for c in MC.clusters(os.environ.get("MIG_DIR", "..")):
+            m[f"{os.environ.get('TGT_PREFIX', 'mig_')}redshift_{c}"] = os.environ["CONN_NAME"]
+            db = MC.read_env(f"{os.environ['MIG_DIR']}/clusters/{c}/state.env").get("RS_DB")
+            if db and os.environ.get("RS_DB"): m[db] = os.environ["RS_DB"]
+    if os.environ.get("LB_BASE_CONN"): m[os.environ["LB_BASE_CONN"]] = os.environ["CONN_NAME"]
+    if os.environ.get("LB_BASE_DB"): m[os.environ["LB_BASE_DB"]] = os.environ["RS_DB"]
+    return m
+SWAP = _swap()
+def swap(x):
+    if isinstance(x, dict): return {k: swap(v) for k, v in x.items()}
+    if isinstance(x, list): return [swap(v) for v in x]
+    return SWAP.get(x, x) if isinstance(x, str) else x
+# one folder root per project: app names repeat across projects, and a shared folder mixes their recon_config files
+APPS_DIR = os.environ.get("LB_APPS_DIR") or f"{ME}/.lakebridge/apps"
 def write_folder(app, A, ts, tables, report):
     conf = {"version": 2, "tables": tables}
-    yml = copy.deepcopy(base_yml); yml["source"]["schema"] = A["schema"]; yml["target"]["schema"] = ts
+    yml = swap(copy.deepcopy(base_yml)); yml["source"]["schema"] = A["schema"]; yml["target"]["schema"] = ts
     yml["report_type"] = report; yml["target"]["catalog"] = CAT
-    folder = f"{ME}/.lakebridge/apps/{app}"
+    if os.environ.get("CLUSTER"):          # always this server's connection + database (the base yml may come from another project)
+        yml["source"]["uc_connection_name"] = os.environ["CONN_NAME"]
+        if os.environ.get("RS_DB"): yml["source"]["catalog"] = os.environ["RS_DB"]
+    if os.environ.get("RECON_SCHEMA") and isinstance(yml.get("metadata_config"), dict):
+        yml["metadata_config"]["catalog"] = CAT; yml["metadata_config"]["schema"] = os.environ["RECON_SCHEMA"]
+    folder = f"{APPS_DIR}/{app}"
     dbsql.api("POST", "/api/2.0/workspace/mkdirs", json={"path": folder})
     for f in ("version.json", "state.json"):
         put(f"{folder}/{f}", dbsql.api("GET", "/api/2.0/workspace/export", params={"path": f"{ME}/.lakebridge/{f}", "direct_download": "true"}, raw=True))

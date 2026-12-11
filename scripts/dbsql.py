@@ -1,4 +1,4 @@
-"""Tiny DBSQL helper via Statement Execution REST API (unified hosts need X-Databricks-Org-Id)."""
+"""Tiny DBSQL helper via Statement Execution REST API (sends X-Databricks-Org-Id when DATABRICKS_WORKSPACE_ID is set)."""
 import os, sys, time, requests
 H = os.environ["DATABRICKS_HOST"].rstrip("/")
 S = requests.Session()
@@ -7,12 +7,19 @@ S.headers.update({"Authorization": f"Bearer {os.environ['DATABRICKS_TOKEN']}",
 WH = os.environ["WAREHOUSE_ID"]
 def api(method, path, raw=False, **kw):
     for attempt in range(10):          # back off on rate limiting / transient 5xx
-        r = S.request(method, H + path, timeout=120, **kw)
-        if r.status_code not in (429, 502, 503, 504): break
-        time.sleep(min(60, 2 ** attempt))
-    if r.status_code >= 400: raise RuntimeError(f"{r.status_code} {r.text[:500]}")
-    if raw: return r.content.decode("utf-8")
-    return r.json() if r.content else {}
+        try: r = S.request(method, H + path, timeout=120, **kw)
+        except requests.exceptions.ConnectionError:            # dropped keep-alive / transient network: retry
+            if attempt == 9: raise
+            time.sleep(min(60, 2 ** attempt)); continue
+        if r.status_code in (429, 502, 503, 504): time.sleep(min(60, 2 ** attempt)); continue
+        if r.status_code >= 400: raise RuntimeError(f"{r.status_code} {r.text[:500]}")
+        if raw: return r.content.decode("utf-8")
+        if not r.content: return {}
+        try: return r.json()
+        except ValueError:                                      # truncated / non-JSON body from a proxy: retry
+            if attempt == 9: raise
+            time.sleep(min(60, 2 ** attempt))
+    raise RuntimeError(f"{r.status_code} {r.text[:500]}")
 def sql(stmt, timeout=3600):
     r = api("POST", "/api/2.0/sql/statements", json={"warehouse_id": WH, "statement": stmt, "wait_timeout": "50s", "on_wait_timeout": "CONTINUE"})
     t0 = time.time()

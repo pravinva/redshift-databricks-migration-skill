@@ -9,7 +9,7 @@ import json, os
 
 PATH = os.environ.get("MANIFEST", "estate/manifest.json")
 
-def _legacy_keys(e):                       # simulated estate (run 2) templates
+def _legacy_keys(e):                       # simulated estate (gen_estate.py) templates
     if e["kind"] == "PROC": return ["category"]
     if e.get("template") == "agg": return ["category", "event_month"]
     return ["id"]

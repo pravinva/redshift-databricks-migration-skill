@@ -1,4 +1,4 @@
-# Lakebox: PAT calls need X-Databricks-Org-Id; the SDK does not send it. Inject when env var set.
+# Some workspaces need X-Databricks-Org-Id on PAT calls; the SDK does not send it. Inject when env var set.
 import os
 wid = os.environ.get("DATABRICKS_WORKSPACE_ID")
 if wid:

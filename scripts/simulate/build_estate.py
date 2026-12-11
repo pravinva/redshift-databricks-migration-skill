@@ -1,6 +1,6 @@
 """Build the simulated estate catalog from the Lakebridge Analyzer combined report.
 usage: python -I build_estate.py <analyzer_json> <out_json>"""
-import json, re, sys, collections as C, hashlib
+import json, os, re, sys, collections as C, hashlib
 src, out = sys.argv[1], sys.argv[2]
 d = json.load(open(src))
 TOP = 25
@@ -8,7 +8,8 @@ def repo(f): return re.sub(r'(@[0-9a-f]+.*|_extracted.*| \(1\))$', '', f.split('
 def slug(s, n=40): return re.sub(r'[^a-z0-9_]+', '_', s.lower()).strip('_')[:n]
 def canon_schema(s):
     s = s.strip('"~ ').lower()
-    for p in ['datashare_', 'sandpit_']:
+    # schema prefixes that wrap the real schema name in the analyzer report (datashare consumer DBs, sandboxes); comma list in SCHEMA_STRIP_PREFIXES
+    for p in [x for x in os.environ.get("SCHEMA_STRIP_PREFIXES", "datashare_,sandpit_").split(",") if x]:
         s = s.replace(p, '')
     s = re.sub(r'^(dev|uat|sit|prod)_', '', s).replace('_schema', '')
     return slug(s, 20) or 'public'

@@ -5,7 +5,7 @@ man = manifest.load(); only = sys.argv[1:]
 cur = rs.connect().cursor(); meta = C.extract_ddl(cur)   # base tables are looked up by key below
 jobs = [(A["schema"], m["table"], m["rows"]) for A in man["apps"].values() for m in A["tables"] if not only or f"{A['schema']}.{m['table']}" in only]
 def src_path(s, t):
-    if os.environ.get("UNLOAD_EXTERNAL") == "1": return f"s3://{os.environ['BUCKET']}/unload/{s}.{t}/"
+    if os.environ.get("UNLOAD_EXTERNAL") == "1": return f"s3://{os.environ['BUCKET']}/{os.environ.get('UNLOAD_PREFIX', 'unload').strip('/')}/{s}.{t}/"
     return f"/Volumes/{os.environ.get('STAGE_CATALOG', CAT)}/{os.environ['UTIL_SCHEMA']}/staging/{s}.{t}/"
 def load(j):
     s, t, n = j; m = meta[(s, t)]; ts = C.tgt_schema(s)

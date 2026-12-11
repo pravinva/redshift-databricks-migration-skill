@@ -3,6 +3,14 @@ usage: python gen_estate.py estate.json <outdir>
 Writes: <out>/ddl/<schema>.sql, <out>/data/<schema>.<table>/part-NN.csv.gz, <out>/etl/<schema>/NN_<obj>.sql, <out>/manifest.json"""
 import json, os, sys, random, gzip, hashlib, datetime as dt, re
 from decimal import Decimal as D
+if "--domain" in sys.argv:          # gen_estate.py --domain insurance [--servers 3] [--out DIR] [--scale X]: Guidewire ClaimCenter estate
+    i = sys.argv.index("--domain"); dom_ = sys.argv[i + 1]
+    if dom_ != "insurance": sys.exit(f"--domain {dom_}: only 'insurance' (Guidewire ClaimCenter) is defined")
+    rest = sys.argv[1:i] + sys.argv[i + 2:]
+    out_ = rest[rest.index("--out") + 1] if "--out" in rest else "estate_claimcenter"
+    rest = [x for k, x in enumerate(rest) if x != "--out" and (k == 0 or rest[k - 1] != "--out")]
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import gen_claimcenter
+    sys.argv = ["gen_claimcenter.py", out_] + rest; gen_claimcenter.main(); sys.exit(0)
 EST, OUT = json.load(open(sys.argv[1])), sys.argv[2]
 ROWSCALE = float(os.environ.get("ROWSCALE", "1"))
 def H(*a): return int(hashlib.md5("|".join(map(str, a)).encode()).hexdigest()[:12], 16)
@@ -41,8 +49,8 @@ DST = [dt.datetime(2025, 10, 5, 2, 30), dt.datetime(2024, 10, 6, 2, 15), dt.date
        dt.datetime(2024, 3, 10, 2, 45), dt.datetime(2025, 4, 6, 2, 30), dt.datetime(2025, 11, 2, 1, 30)]
 WORDS = ["Brisbane City", "O'Connor", "Pāpāmoa", "Ōtāhuhu", "Te Atatū", "Whanganui-a-Tara", "Mount Gravatt-East", "St Kilda",
          "Kirribilli", "Woolloomooloo", "Coffs Harbour", "Müller & Sons", "D'Souza", "Ngāti Porou", "李 Wang", "Zoë", "José"]
-CATS = ["Motor", "Home", "Contents", "CTP", "Workers Comp", "Commercial", "Landlord", "Marine", "Travel", "Open ", "Closed"]
-BRANDS = ["Brand A", "Brand B", "Brand C", "Brand D", "Brand E", "Brand F", "Brand G", "Brand H"]
+CATS = ["Motor", "Home", "Contents", "Liability", "Workers Comp", "Commercial", "Landlord", "Marine", "Travel", "Open ", "Closed"]
+BRANDS = ["Brand A", "Brand F", "Brand B", "Brand D", "Brand G", "Brand C", "Brand E", "Brand H"]
 STATES = ["NSW", "VIC", "QLD", "SA", "WA", "TAS", "ACT", "NT", "AKL", "WGN"]
 def ts(R):
     t = BASE + dt.timedelta(seconds=R.randrange(3 * 365 * 86400))
@@ -112,7 +120,7 @@ def value(R, col, typ, i, n, parent_n, tname):
     if col in ("publicid",): return f"cc:{i}"
     if col == "retired": return 0 if R.random() > 0.01 else i
     if col == "subtype": return R.randrange(1, 6)
-    if col == "process_name": return R.choice(["SOR_LOAD", "SDS_INT", "DM_HIST", "EXTRACT"])
+    if col == "process_name": return R.choice(["SRC_LOAD", "INT_LOAD", "DM_HIST", "EXTRACT"])
     if col == "batch_id": return R.randrange(1, 5000)
     if col == "rows_processed": return R.randrange(0, 10**9)
     if col == "error_message": return None if R.random() < 0.9 else 'ERROR: relation "sds.tmp" does not exist\nCONTEXT: line 4'

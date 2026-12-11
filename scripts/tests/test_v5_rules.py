@@ -36,6 +36,16 @@ def test_aggregate(q):
 CASES += ["DECODE(NULL::INT, 1, 'a', NULL, 'Missing', 'Other')", "DECODE(2, 1, 'a', NULL, 'Missing', 'Other')", "DECODE(1, 1, 'a', NULL, 'Missing', 'Other')",
           "STRTOL('ff', 16)", "STRTOL('7fffffff', 16)", "ISNULL(NULL::VARCHAR, 'x')", "7 / 2", "-7 / 2", "REGEXP_SUBSTR(NULL::VARCHAR, '[0-9]+')", "MD5('Pāpāmoa')",
           "TRANSLATE('Motor Home', 'aeiou', 'AEIOU')", "SPLIT_PART('Workers Comp', ' ', 3)", "LPAD('12345678901234', 12, '0')", "'0.50'::DECIMAL(18,2)::VARCHAR"]
+# R21: constructs that appear in deparsed view text (Serverless SHOW VIEW / pg_get_viewdef)
+CASES += ["CASE WHEN 'AU'::bpchar = 'AU'::text THEN 'y' ELSE 'n' END", "'AU'::bpchar", "btrim(('  x  '::character varying)::text)",
+          "\"replace\"(('a-b'::character varying)::text, '-'::text, ' '::text)", "COALESCE(NULL::bigint, (-1)::bigint)",
+          "CASE WHEN (('x'::text = ''::text)) THEN NULL::text ELSE 'x'::text END"]
+# R22: deparsed spellings
+for d in DATES[:4]:
+    CASES += [f"date_diff('day'::text, '{d}'::timestamp, '2025-12-31'::timestamp)", f"date_diff('month'::text, '{d}'::timestamp, '2025-12-31'::timestamp)",
+              f"date_add('month'::text, (1)::bigint, '{d}'::timestamp)", f"pgdate_part('dow'::text, ('{d}'::date)::timestamp without time zone)",
+              f"date_trunc('week'::text, '{d}'::timestamp)", f"to_char(('{d}'::date)::timestamp without time zone, 'YYYYMMDD'::text)",
+              f"to_char('{d} 13:45:00'::timestamp, 'YYYY-MM-DD HH24:MI:SS'::text)", f"to_date(to_char('{d}'::date, 'YYYYMMDD'::text), 'YYYYMMDD'::text)"]
 def norm(v):
     if v is None: return None
     if isinstance(v, dt.datetime): return v.strftime("%Y-%m-%d %H:%M:%S.%f")
@@ -48,7 +58,7 @@ _rs = rs.connect().cursor(); _rs.execute("SET extra_float_digits TO 2")
 @pytest.mark.parametrize("expr", CASES)
 def test_rule(expr):
     _rs.execute("SELECT " + expr); a = _rs.fetchone()[0]
-    conv = C.convert_sql("SELECT " + expr, "Q")
+    conv = C.convert_sql(C.deparse_normalise("SELECT " + expr), "Q")
     cols, rows = dbsql.sql(f"SELECT CAST(({conv.strip()[len('SELECT'):].strip()}) AS STRING)")   # exact text, not JSON-rendered
     b = rows[0][0]
     na, nb = norm(a), b

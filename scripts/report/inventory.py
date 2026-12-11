@@ -37,6 +37,34 @@ for app, A in man["apps"].items():
                      "Join key": ", ".join(e.get("keys") or []) or ("none (row hash)" if e.get("output") else "n/a"),
                      "Lakebridge": lbo.get((s, o), "n/a" if not e.get("output") else ""),
                      "Cross-check": f"{x[0]} ({x[1]})" if x[0] else ("n/a" if not e.get("output") else "")})
+plan = J("wave_plan.json", {}).get("objects", {})
+if plan:                                                   # multi-cluster: server, wave and final state per object
+    import multicluster as MC
+    srv = {f"{A['schema']}.{x}": A.get("source_cluster") for A in man["apps"].values()
+           for x in [m["table"] for m in A["tables"]] + [e["object"] for e in A["etl"]]}
+    for r in rows:
+        c = srv.get(r["Redshift object"]); p = plan.get(MC.db_id(c, *r["Redshift object"].split(".", 1)), {}) if c else {}
+        r["Server"] = c or ""; r["Wave"] = p.get("wave") or ""
+        if r["Lakebridge"] == "OK" and r["Cross-check"].startswith("PASS"): r["Status"] = "Migrated and verified"
+        elif r["Redshift type"].startswith("Stored procedure"): r["Status"] = "Migrated: deployed + CALL harness (outputs reconciled)"
+        elif p.get("wave") is None and p.get("usage") == "UNOBSERVED_IN_WINDOW": r["Status"] = "Excluded: deprecation candidate (no queries in window, no consumers)"
+        else: r["Status"] = "NOT VERIFIED"
+nm = J(os.environ.get("REFIT_MAP", "refit/name_map.json"), {})
+if nm:                                                     # dbt refit to customer conventions: new model name + layer per object
+    by_src = {k.replace(os.environ.get("TGT_PREFIX", "mig_"), os.environ.get("SRC_PREFIX", "a_"), 1): v for k, v in nm.get("sources", {}).items()}
+    by_obj = {v["redshift"]: v for v in nm.get("models", {}).values()}
+    for r in rows:
+        o = r["Redshift object"]; v = by_obj.get(o) or by_src.get(o)
+        if v and o in by_obj: r["dbt model"], r["Layer"] = v["model"], {"bre": "BRE", "dims": "Marts (dim)", "facts": "Marts (fact)"}.get(v["layer"], v["layer"])
+        elif v: r["dbt model"], r["Layer"] = v["stage_model"], "Stage (source: " + o.split(".", 1)[1] + ")"
+        elif r["Redshift type"].startswith("Stored procedure"): r["dbt model"], r["Layer"] = "macro (SQL procedure)", "Procedure"
+        else: r["dbt model"], r["Layer"] = "", ""
+rcj = J(os.environ.get("RECON_COLUMNS", "recon_columns.json"), {})
+if rcj:                                                    # column-level reconciliation (reconcile_columns.py)
+    byt = {t["table"]: t for t in rcj.get("tables", [])}
+    for r in rows:
+        t = byt.get(r["Redshift object"])
+        r["Column recon"] = "" if not t else t["status"] + (" (rows identical; engine semantics)" if t.get("data_identical") else "")
 cols = list(rows[0].keys()) if rows else []
 with open(f"{OUT}/object_inventory.csv", "w", newline="") as f: w = csv.DictWriter(f, cols); w.writeheader(); w.writerows(rows)
 try:

@@ -2,7 +2,7 @@
 Rules were fixed BEFORE the run from the v1 defects and pre-flight semantic probes on both engines."""
 import os, re, json, collections, sqlglot
 from sqlglot import exp
-CAT = os.environ.get("CATALOG", "migration_catalog")
+CAT = os.environ.get("CATALOG", "field_engineering")
 TPFX = os.environ.get("TGT_PREFIX", "mig_")                # target schema = <TGT_PREFIX><app>
 UTIL = f"{CAT}.{os.environ.get('UTIL_SCHEMA', TPFX + 'util')}"
 SCHEMA_MAP = json.load(open(os.environ["SCHEMA_MAP_FILE"])) if os.environ.get("SCHEMA_MAP_FILE") else {}
@@ -216,12 +216,15 @@ def rule(node):
         if node.this == exp.DataType.Type.TIMESTAMP: FIRES["cast_timestamp_ntz"] += 1; return exp.DataType.build("TIMESTAMP_NTZ", dialect="databricks")
         if node.this == exp.DataType.Type.TIMESTAMPTZ: FIRES["cast_timestamptz"] += 1; return exp.DataType.build("TIMESTAMP", dialect="databricks")
         if node.this in (exp.DataType.Type.VARCHAR, exp.DataType.Type.CHAR, exp.DataType.Type.NVARCHAR): return exp.DataType.build("STRING")
+        if node.this == exp.DataType.Type.BPCHAR: FIRES["cast_bpchar"] += 1; return exp.DataType.build("STRING")   # R21 deparsed views: ::bpchar (CHAR, no length)
     if isinstance(node, exp.Table) and not node.db and CTX["default_schema"] and node.name and node.name.lower() not in CTX.get("ctes", set()) \
             and not node.args.get("catalog"):                # unqualified reference -> object's own schema
         node.set("db", exp.to_identifier(CTX["default_schema"]))
     if isinstance(node, exp.Table) and is_src(node.db):   # R18 schema remap
         FIRES["table_ref"] += 1
-        return exp.Table(this=exp.to_identifier(node.name), db=exp.to_identifier(tgt_schema(node.db)), catalog=exp.to_identifier(CAT), alias=node.args.get("alias"))
+        nt = node.copy()                                     # keep every other arg: a parenthesised join "(a JOIN b ON ..)" lives in Table.joins
+        nt.set("this", exp.to_identifier(node.name)); nt.set("db", exp.to_identifier(tgt_schema(node.db))); nt.set("catalog", exp.to_identifier(CAT))
+        return nt
     return node
 
 def post(node):
@@ -239,6 +242,19 @@ EXPECT_PAT = {"datediff": r"\bDATEDIFF\s*\(", "dateadd": r"\bDATEADD\s*\(", "add
               "to_char": r"\bTO_CHAR\s*\(", "getdate": r"\bGETDATE\s*\(", "strtol": r"\bSTRTOL\s*\(", "initcap": r"\bINITCAP\s*\(", "decode": r"\bDECODE\s*\(",
               "listagg": r"\bLISTAGG\s*\(", "regexp_substr": r"\bREGEXP_SUBSTR\s*\(", "distkey": r"\bDISTKEY\b", "sortkey": r"\bSORTKEY\b",
               "rank_bigint": r"\b(ROW_NUMBER|RANK|DENSE_RANK)\s*\(", "procedure": r"\bCREATE OR REPLACE PROCEDURE\b", "raise_info": r"\bRAISE INFO\b", "call": r"^\s*CALL\b", "select_into": r"\bSELECT\b[^;]*?\bINTO\s+v_"}
+
+DEPARSE = [   # R22: Redshift stores views deparsed (SHOW VIEW / pg_get_viewdef); map internal spellings back to the source syntax
+    (r"\bdate_diff\s*\(\s*'(\w+)'::(?:text|character varying)\s*,", r"DATEDIFF(\1,"),
+    (r"\bdate_add\s*\(\s*'(\w+)'::(?:text|character varying)\s*,", r"DATEADD(\1,"),
+    (r"\bpgdate_part\s*\(\s*'(\w+)'::(?:text|character varying)\s*,", r"DATE_PART(\1,"),
+    (r"\bdate_trunc\s*\(\s*'(\w+)'::(?:text|character varying)\s*,", r"DATE_TRUNC('\1',"),
+    (r"('(?:[^']|'')*')::(?:text|character varying|varchar)\b(?!\s*\()", r"\1"),   # 'x'::text -> 'x' (format literals for R9 TO_CHAR/TO_DATE)
+]
+def deparse_normalise(src):
+    out = src
+    for pat, rep in DEPARSE: out = re.sub(pat, rep, out, flags=re.I)
+    if out != src: FIRES["deparse"] += 1
+    return out
 
 def convert_sql(src, kind):
     # pre-parse: disambiguate constructs sqlglot folds together
@@ -390,7 +406,7 @@ def main():
     for app, A in man["apps"].items():
         s = A["schema"]
         for e in sorted(A["etl"], key=lambda x: (x.get("level", 0), x.get("file") or "")):
-            f = e["file"]; src = open(f"estate/etl/{s}/{f}").read(); name = f"etl/{tgt_schema(s)}/{f}"
+            f = e["file"]; src = deparse_normalise(open(f"estate/etl/{s}/{f}").read()); name = f"etl/{tgt_schema(s)}/{f}"
             if name in resolved:                                    # converted by the agent; keep its file
                 files[name] = open(f"sql/{name}").read(); etl_index.append({"app": app, "schema": s, "file": f, "kind": e["kind"], "by": "agent"}); continue
             snap = copy.copy(FIRES)
@@ -419,7 +435,7 @@ def main():
     # ---- quality gate: every Redshift construct occurrence must be matched by its rule ----
     gate = {k: {"source_occurrences": EXPECT[k], "rule_fired": FIRES[k] - (0 if k not in ("distkey", "sortkey") else sum(1 for m in meta.values() if (m['distkey'] if k == 'distkey' else m['sortkey'])))} for k in EXPECT_PAT}
     gate_fail = {k: v for k, v in gate.items() if v["source_occurrences"] != v["rule_fired"]}
-    rs_builtin_ok = {"rs_initcap"}
+    rs_builtin_ok = {"rs_initcap", "btrim", "conv", "regexp_substr"}   # rule outputs (R11, R15) / same semantics
     unv = {k: v for k, v in unverified.items() if k not in rs_builtin_ok}
     json.dump({"fires": FIRES, "gate": gate, "gate_fail": gate_fail, "sqlglot_fail": bad, "etl": etl_index, "needs_review": review,
                "unverified_functions": unv, "tables": len(meta), "files": len(files)}, open("sql/convert_report.json", "w"), indent=1, default=dict)
@@ -427,6 +443,6 @@ def main():
           f"gate_fail={gate_fail} unverified_functions={len(unv)}")
     for b in bad[:10]: print("  ", b)
     for r in review[:10]: print("   REVIEW", r["file"], "-", r["reason"])
-    if unv: print("   UNVERIFIED FUNCTIONS (confirm Databricks semantics, add a rule + test if they differ):", dict(unv.most_common(15)))
+    if unv: print("   UNVERIFIED FUNCTIONS (confirm Databricks semantics, add a rule + test if they differ):", dict(collections.Counter(unv).most_common(15)))
     print("rule fires:", dict(FIRES))
 if __name__ == "__main__": main()

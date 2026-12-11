@@ -1,0 +1,82 @@
+# Example dbt conventions, Data Vault layout (input to dbt_scaffold.py --conventions; resolved by conventions.py).
+# Replace the values with the customer's dbt standard.
+customer: example
+project_name_pattern: "dbt_{application_name}"
+repo_name_pattern: "dbt-{application-name}"
+
+folder_structure: data_vault
+layers:
+  sources:
+    folder: "models/sources/{domain}"
+  stage:
+    folder: "models/stage/{domain}"
+    prefix: "stg_"
+    schema: "datavault_stg"
+  raw_vault:
+    folder: "models/{domain}/raw_vault"
+    subfolders: ["hubs", "links", "sats"]
+    prefixes:
+      hubs: "h_"
+      links: "l_"
+      sats: "s_"
+    schema: "datavault"
+  bre:
+    folder: "models/{domain}/bre"
+    prefix: "bre_"
+    schema: "datavault_bre"
+  business_vault:
+    folder: "models/{domain}/business_vault/sats"
+    prefix: "s_bv_"
+    schema: "datavault"
+  marts:
+    folder: "models/marts"
+    subfolders: ["dims", "facts"]
+    prefixes:
+      dims: "dim_"
+      facts: "fct_"
+    schema: null  # use default
+
+catalogue_pattern: "{env}_analytics"
+audit_schema_pattern: "audit_{env}.dbt_audit_{project_name}"
+
+sql_style:
+  keywords: lowercase
+  identifiers: lowercase
+  import_ctes: true  # with source as (select * from {{ source(...) }})
+
+yaml_file_prefix: "_"  # _stg_cc_claim.yml
+
+packages:
+  - name: dbt-labs/dbt_utils
+    version: ">=1.0.0,<2.0.0"
+  - name: calogica/dbt_expectations
+    version: ">=0.10.0,<1.0.0"
+  - name: elementary-data/elementary
+    version: ">=0.15.0,<1.0.0"
+  - name: dbt-labs/dbt_project_evaluator
+    version: ">=0.8.0,<1.0.0"
+
+testing:
+  mandatory:
+    - not_null_on_pk: true
+    - unique_on_pk: true
+    - unique_combination_for_composite_keys: true
+  packages_to_use: ["dbt_utils", "dbt_expectations"]
+
+linting:
+  sqlfluff: true
+  dbt_project_evaluator: true
+  flake8: true
+
+source_freshness:
+  derive_from_stl_query: true  # use STL_QUERY usage data to set loaded_at_field and freshness thresholds
+
+incremental_detection:
+  enabled: true  # detect tables with timestamp columns suggesting incremental patterns
+  timestamp_columns: ["updated_at", "modified_date", "last_modified", "etl_timestamp", "load_date"]
+
+# --- additions used by the skill ---
+# Converted views / CTAS: dim_ / fct_ (and rpt_) by name first; then views joining 2+ tables -> marts
+# (fct_ when they aggregate, dim_ otherwise); everything else -> bre_.  Set mart_rule: names to skip the join rule.
+mart_rule: joins
+sqlfluff_ignore_words: [row_count]   # column names already exposed by migrated objects

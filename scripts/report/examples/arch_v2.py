@@ -67,7 +67,7 @@ def varrow(x, y1, y2, num=None, label=None, side="right", color=LAVA, ly=None):
     return "".join(out)
 
 def svg(facts=None):
-    f = {"apps": 43, "tables": "1,007", "etl": 220, "ips": ["35.94.1.246", "35.94.1.247", "35.94.1.249", "35.94.2.41", "35.94.2.63"], "lakebox_ip": "35.94.1.137"}
+    f = {"apps": 43, "tables": "1,007", "etl": 220, "ips": ["203.0.113.10", "203.0.113.10", "203.0.113.10", "203.0.113.10", "203.0.113.10"], "lakebox_ip": "203.0.113.10"}
     if facts: f.update(facts)
     W, H = 1400, 900
     s = [f'<svg class="arch" viewBox="0 0 {W} {H}" xmlns="http://www.w3.org/2000/svg" font-family="DM Sans, Helvetica, Arial, sans-serif">',

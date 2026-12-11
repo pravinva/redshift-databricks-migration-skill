@@ -1,0 +1,33 @@
+{
+ "_note": "Decision and risk registers for gate1_package.py (--register). Edit for each engagement: these are example entries. Status: Approved (decided at an ASK gate), Proposed (the package's recommendation), Open (for the steering committee). {bridges} and {cognos_manual} are filled in from the run.",
+ "decisions": [
+  ["D-01", "Modelling approach (Data Vault vs dimensional vs 3NF vs hybrid)", "Raw Vault + Business Vault + marts / marts only / 3NF core + marts / hybrid by domain", "Open", "Design authority", "Gate 1", "The package is modelling-agnostic: staging + marts only; the refit engine supports Data Vault and modelling-agnostic layouts"],
+  ["D-02", "Budget envelope for the waves", "Use the cost-model inputs (object counts x effort per tier), calibrated by the customer", "Open", "Steering committee", "Gate 1", "Cost model inputs tab + cost_model_inputs.xlsx"],
+  ["D-03", "Wave plan (domain-based)", "Domain waves as proposed", "Proposed", "Steering committee", "Gate 1", ""],
+  ["D-04", "Conversion tooling", "This skill's rules / Genie Migrate / Lakebridge Converter / a partner, all checked by the same reconciliation", "Proposed", "Programme director", "Gate 1", "Conversion and reconciliation proof tabs"],
+  ["D-05", "Interim feeds for forward dependencies", "Interim feed from Redshift until the later wave lands / move the objects to the earlier wave", "Proposed", "Steering committee", "Gate 1", ""],
+  ["D-06", "Deprecation candidates", "Exclude / keep", "Proposed", "Data owners", "Gate 1", ""],
+  ["D-07", "VARCHAR trailing blanks", "Accept Databricks semantics / add RTRIM in the models", "Proposed", "Data owners", "Gate 1", "Column reconciliation: rows identical, COUNT(DISTINCT) differs because Redshift compares VARCHAR ignoring trailing blanks"],
+  ["D-08", "Footprint scope", "Scan named catalogs / whole metastore", "Proposed", "Platform team", "Gate 1", ""],
+  ["D-09", "Target catalog layout", "Catalog per environment and layer; staging schema for dbt builds", "Proposed", "Platform team", "Gate 1", "Encoded in the dbt conventions YAML"],
+  ["D-10", "Objects that already exist on Databricks", "Reuse / replace / run both during transition", "Open", "Domain leads", "Wave 0 start", "Footprint tab"]
+ ],
+ "poc_decisions": [
+  ["D-11", "Hash reconciliation as an additional referee", "In-database hash check (SHA-256 or MD5; hashes only) alongside Lakebridge / Lakebridge only", "Proposed", "Data owners", "Gate 1", "Hash comparison tab"],
+  ["D-12", "Which format-only differences are acceptable", "Accept by rule per type (trailing blanks, empty vs NULL, letter case, float digits, sub-millisecond) / investigate each", "Open", "Data owners", "Wave 0 start", "Hash comparison tab: every difference is named by the rule that explains it"]
+ ],
+ "risks": [
+  ["R-01", "ETL code outside Redshift (scheduler scripts, repositories) is not all accessible", "Medium", "High", "Request repository access before the wave plan is final; discovery reads the catalog and query history, so objects are found even without the repository, but logic outside Redshift is not", "Programme / repository owners"],
+  ["R-02", "No single place can reach Redshift, Databricks and AWS", "Medium", "High", "Run the skill inside the customer's network (a Lakebox or a VM); every script is read-only on the source and takes credentials from the environment", "Platform / security"],
+  ["R-03", "BI semantic layers need manual translation", "High", "Medium", "{cognos_manual} BI objects flagged for manual translation; confirm the BI tool versions and the target", "BI lead"],
+  ["R-04", "Business-managed sandboxes without owners, tests or lineage", "Medium", "High", "Migrate them last; assign owners and apply Unity Catalog permissions and tags first; deprecate unused objects", "Data governance"],
+  ["R-05", "Forward dependencies across waves", "Medium", "Medium", "{bridges} interim feeds; track them in the wave plan and remove each when its wave lands", "Wave lead"],
+  ["R-06", "Data changes during the copy window", "Medium", "Low", "Freeze the scheduler folders for the copy window, or record the snapshot time per wave", "Wave lead"],
+  ["R-07", "Engine semantics differences (VARCHAR trailing blanks, float precision)", "Low", "Medium", "Column-level reconciliation finds them; keyed row diffs prove rows are identical; decision D-07", "Data owners"],
+  ["R-08", "Datashare chains: domain servers depend on producers through datashares", "Medium", "High", "Producers move first; datashare feeds are graph edges, so no consumer moves before its producer", "Architecture"],
+  ["R-09", "Overlap with objects already on Databricks (ingestion tools, existing dbt)", "Medium", "Medium", "Footprint map lists them; decision D-10 per object before its wave", "Domain leads"]
+ ],
+ "poc_risks": [
+  ["R-10", "The comparison SQL itself can report false differences (session time zone on TIMESTAMP_NTZ, scientific notation for zero decimals, float rounding)", "Medium", "Medium", "Canonical text rules on both engines; an untouched control table is re-checked on every run; doubles above ~1e15 compare to 15 digits only (documented limit)", "Migration team"]
+ ]
+}

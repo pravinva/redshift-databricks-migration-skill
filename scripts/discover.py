@@ -19,6 +19,8 @@ SYS = {"information_schema", "catalog_history", "pg_catalog", "pg_internal", "pg
 UNSUPPORTED_TYPES = ("geometry", "geography", "hllsketch")
 MAP_WITH_NOTE = {"super": "STRING (UNLOAD writes JSON text; parse_json() in Databricks if needed)", "varbyte": "BINARY",
                  "time without time zone": "STRING (Databricks has no TIME)", "time with time zone": "STRING (Databricks has no TIMETZ)"}
+CTAS = re.compile(r'\s*CREATE\s+TABLE\s+(?:IF\s+NOT\s+EXISTS\s+)?("?\w+"?)\.("?\w+"?)[^;]*?\bAS\s*\(?\s*(?:SELECT|WITH)\b(?![^;]*;\s*\S)', re.I | re.S)
+# a --sql-dir file holding exactly one CREATE TABLE ... AS SELECT whose table exists becomes a CTAS model (rebuilt and reconciled, not copied)
 VOLATILE = re.compile(r"\b(GETDATE|SYSDATE|CURRENT_TIMESTAMP|CURRENT_DATE|TIMEOFDAY|RANDOM|NOW)\b\s*(\(\s*\))?\s+(?:AS\s+)?\"?(\w+)\"?", re.I)
 
 c = rs.connect(); k = c.cursor()
@@ -36,7 +38,15 @@ if not sel: sys.exit("no schemas selected")
 S = lit(sel)
 
 # ---------------- relations ----------------
-mvs = {(r[0], r[1]) for r in q("SELECT TRIM(schema), TRIM(name) FROM stv_mv_info")}
+def _mvs():
+    for sql in ("SELECT TRIM(schema_name), TRIM(name) FROM svv_mv_info",   # Serverless + provisioned
+                "SELECT TRIM(schema), TRIM(name) FROM stv_mv_info"):       # older provisioned (superuser)
+        try: return {(r[0], r[1]) for r in q(sql)}
+        except Exception as e:
+            if not c.autocommit: c.rollback()
+            last = e
+    print(f"WARN materialized views not listed ({last}); MVs will be reported as views"); return set()
+mvs = _mvs()
 rels = q(f"""SELECT n.nspname, c.relname, c.relkind FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
              WHERE n.nspname IN ({S}) AND c.relkind IN ('r','v') ORDER BY 1, 2""")
 tables = [(s, t) for s, t, kd in rels if kd == "r" and not t.startswith("mv_tbl__")]
@@ -94,7 +104,10 @@ code = []          # (schema, kind, object, text)
 for s, v in views:
     try: txt = show("VIEW", f'"{s}"."{v}"')
     except Exception as e: code.append((s, "MV" if (s, v) in mvs else "VIEW", v, f"-- SHOW VIEW failed: {e}")); continue
-    code.append((s, "MV" if (s, v) in mvs else "VIEW", v, txt.strip().rstrip(";")))
+    txt = txt.strip().rstrip(";")
+    if not re.match(r"(?i)\s*CREATE\b", txt):      # Serverless SHOW VIEW returns only the deparsed SELECT: add the header back
+        txt = f'CREATE {"MATERIALIZED VIEW" if (s, v) in mvs else "OR REPLACE VIEW"} "{s}"."{v}" AS\n{txt}'
+    code.append((s, "MV" if (s, v) in mvs else "VIEW", v, txt))
 for s, p, args in q(f"""SELECT n.nspname, p.proname, oidvectortypes(p.proargtypes) FROM pg_proc_info p JOIN pg_namespace n ON n.oid = p.pronamespace
                        WHERE n.nspname IN ({S}) AND p.prokind = 'p' ORDER BY 1, 2"""):
     code.append((s, "PROC", p, show("PROCEDURE", f'"{s}"."{p}"({args})').strip()))
@@ -109,11 +122,14 @@ if a.sql_dir:                                   # scripts that live outside the 
         for f in sorted(fs):
             if f.lower().endswith(".sql"):
                 txt = open(os.path.join(root, f), errors="replace").read()
+                ct = CTAS.match(txt)
+                if ct and ct.group(1).strip('"') in sel and (ct.group(1).strip('"'), ct.group(2).strip('"')) in set(tables):
+                    code.append((ct.group(1).strip('"'), "CTAS", ct.group(2).strip('"'), txt.strip().rstrip(";"))); continue   # model, not data
                 m = re.search(r"\b(?:INSERT\s+INTO|CREATE\s+TABLE|FROM)\s+\"?(\w+)\"?\.", txt, re.I)
                 code.append((m.group(1) if m and m.group(1) in sel else sel[0], "SCRIPT", re.sub(r"\W+", "_", os.path.splitext(f)[0]), txt.strip()))
 
 # ---------------- dependency levels among code objects ----------------
-names = {(s, o) for s, kd, o, _ in code if kd in ("VIEW", "MV")}
+names = {(s, o) for s, kd, o, _ in code if kd in ("VIEW", "MV", "CTAS")}
 deps = {}
 for s, kd, o, txt in code:
     d = set()
@@ -139,14 +155,16 @@ unsupported = [{"object": f"{s}.{t}", "column": col, "type": ty, "reason": "no D
                for (s, t), cl in cols.items() for col, ty, _ in cl if ty.lower().startswith(UNSUPPORTED_TYPES)]
 notes = [{"object": f"{s}.{t}", "column": col, "type": ty, "target": MAP_WITH_NOTE[ty.lower().split("(")[0]]}
          for (s, t), cl in cols.items() for col, ty, _ in cl if ty.lower().split("(")[0] in MAP_WITH_NOTE]
+derived = {(s, o) for s, kd, o, _ in code if kd == "CTAS"}
 for s, t in tables:
+    if (s, t) in derived: continue                   # built by its CTAS script on the target
     sz = size.get((s, t), (0, 0))
     apps[app_of(s)]["tables"].append({"table": t, "rows": rows[(s, t)], "cols": [x[0] for x in cols[(s, t)]], "pk": pk.get((s, t), []),
                                       "key": key.get((s, t)), "key_range": key_range((s, t)), "size_mb": sz[0]})
 order = sorted(code, key=lambda x: (level[(x[0], x[2])], x[0], x[2]))
 for i, (s, kd, o, txt) in enumerate(order):
     f = f"{i:04d}_{kd.lower()}_{o}.sql"; os.makedirs(f"estate/etl/{s}", exist_ok=True); open(f"estate/etl/{s}/{f}", "w").write(txt + "\n")
-    out = o if kd in ("VIEW", "MV") else None
+    out = o if kd in ("VIEW", "MV", "CTAS") else None
     vc = [x[0] for x in cols.get((s, o), [])]
     keys = None
     if out and not a.no_key_probe:
@@ -154,11 +172,11 @@ for i, (s, kd, o, txt) in enumerate(order):
         try: keys = probe(((s, o), cand, PROBE_MAX))[1]
         except Exception: keys = None
     apps[app_of(s)]["etl"].append({"kind": kd, "object": o, "output": out, "file": f, "level": level[(s, o)], "keys": keys,
-                                   "drop": sorted({m.group(3) for m in VOLATILE.finditer(txt)} & set(vc))})
+                                   "drop": sorted({m.group(3) for m in VOLATILE.finditer(txt)} & set(vc)), "rows": rows.get((s, o))})
 man = {"mode": "live", "database": os.environ.get("RS_DB"), "apps": apps}
 os.makedirs("estate", exist_ok=True); json.dump(man, open("estate/manifest.json", "w"), indent=1)
 kinds = collections.Counter(kd for _, kd, _, _ in code)
-disc = {"schemas": sel, "external_schemas": ext, "tables": len(tables), "rows": sum(rows.values()),
+disc = {"schemas": sel, "external_schemas": ext, "tables": len(tables) - len(derived), "ctas_from_scripts": len(derived), "rows": sum(v for o, v in rows.items() if o not in derived),
         "size_mb": sum(v[0] for o, v in size.items() if o in rows), "code_objects": dict(kinds),
         "keyless_tables": [f"{s}.{t}" for s, t in tables if not key.get((s, t))],
         "unsupported_types": unsupported, "mapped_with_note": notes, "manual_udfs": udf_other,

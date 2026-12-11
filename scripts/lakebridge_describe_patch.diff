@@ -1,7 +1,7 @@
 89c89,90
 <         schema_query = _get_information_schema_query(catalog, schema, table)
 ---
->         # Patch: DESCRIBE TABLE instead of information_schema (300 s -> 0.5 s per table on a busy metastore).
+>         # PVSC patch: DESCRIBE TABLE instead of information_schema (300 s -> 0.5 s per table on a busy metastore).
 >         schema_query = _get_describe_query(catalog, schema, table)
 95,96c96,97
 <                 .selectExpr("col_name as column_name", "data_type")

@@ -1,0 +1,1033 @@
+{
+ "_note": "Fictional example estate for the multi-server accelerator: six Redshift servers (a hub, four domain servers and a business sandbox), datashares from the hub, and domain-based waves. Names, tables, rows and code are synthetic. Replace with your own topology to simulate your estate.",
+ "servers": {
+  "hub": {
+   "label": "hub-prod",
+   "database": "hub_prod",
+   "role": "hub",
+   "description": "Central acquisition layer: replicated source systems, shared to every domain server"
+  },
+  "insurance": {
+   "label": "insurance-dw",
+   "database": "prod",
+   "role": "domain",
+   "description": "Largest server: conformed claim and policy models, marts, customer analytics"
+  },
+  "finance": {
+   "label": "finance-dw",
+   "database": "analytics",
+   "role": "domain",
+   "description": "Corporate analytics: finance, legal, people, procurement, reinsurance, data science"
+  },
+  "retail": {
+   "label": "retail-dw",
+   "database": "prod",
+   "role": "domain",
+   "description": "Personal lines insights and billing"
+  },
+  "intl": {
+   "label": "intl-dw",
+   "database": "prod",
+   "role": "domain",
+   "description": "International business unit analytics"
+  },
+  "sandbox": {
+   "label": "insurance-sandbox",
+   "database": "sandbox",
+   "role": "user_area",
+   "description": "Business-managed sandboxes (one database per team, modelled as schemas)"
+  }
+ },
+ "domain_waves": {
+  "Hub": 0,
+  "Customer & Marketing": 1,
+  "Claims & Policy": 2,
+  "Corporate & Finance": 3,
+  "Personal Lines": 3,
+  "International": 3,
+  "Business sandboxes": 4
+ },
+ "apps": [
+  [
+   "hub",
+   "Hub",
+   "src_claims",
+   "Claims system replica",
+   "src",
+   [
+    "src_claim",
+    "src_policy",
+    "src_exposure",
+    "src_reserve_line",
+    "src_transaction",
+    "src_contact",
+    "src_check",
+    "src_activity",
+    "src_coverage",
+    "src_incident",
+    "src_matter",
+    "src_note",
+    "typ_claim_state",
+    "typ_loss_cause",
+    "typ_coverage_type"
+   ]
+  ],
+  [
+   "hub",
+   "Hub",
+   "src_policy_admin",
+   "Policy administration replica",
+   "pas",
+   [
+    "pas_policy",
+    "pas_term",
+    "pas_premium",
+    "pas_endorsement",
+    "pas_risk_item",
+    "pas_payment",
+    "pas_broker",
+    "pas_quote",
+    "pas_commission"
+   ]
+  ],
+  [
+   "hub",
+   "Hub",
+   "src_reference",
+   "Reference data",
+   "ref",
+   [
+    "ref_brand",
+    "ref_state",
+    "ref_line_of_business",
+    "ref_product",
+    "ref_currency",
+    "ref_channel",
+    "ref_loss_cause",
+    "ref_claim_status",
+    "ref_postcode",
+    "ref_calendar",
+    "ref_coverage_type"
+   ]
+  ],
+  [
+   "hub",
+   "Hub",
+   "src_corp_reference",
+   "Corporate reference",
+   "cref",
+   [
+    "ref_cost_centre",
+    "ref_org_unit",
+    "ref_gl_account",
+    "ref_legal_entity",
+    "ref_business_unit",
+    "ref_location"
+   ]
+  ],
+  [
+   "hub",
+   "Hub",
+   "src_finance",
+   "Finance ledger replica",
+   "fin",
+   [
+    "fin_journal_line",
+    "fin_ledger_balance",
+    "fin_accounting_event",
+    "fin_subledger_entry",
+    "fin_period",
+    "fin_allocation",
+    "fin_fx_rate",
+    "fin_budget"
+   ]
+  ],
+  [
+   "hub",
+   "Hub",
+   "src_customer",
+   "Customer master data",
+   "mdm",
+   [
+    "mdm_party",
+    "mdm_party_address",
+    "mdm_party_xref",
+    "mdm_party_contact",
+    "mdm_party_relationship",
+    "mdm_golden_record",
+    "mdm_consent"
+   ]
+  ],
+  [
+   "insurance",
+   "Customer & Marketing",
+   "mkt_customer",
+   "Customer analytics",
+   "mkt",
+   [
+    "dim_customer",
+    "dim_household",
+    "fct_customer_holding",
+    "customer_tenure",
+    "customer_segment",
+    "customer_value_score",
+    "customer_churn_flag"
+   ]
+  ],
+  [
+   "insurance",
+   "Customer & Marketing",
+   "mkt_digital",
+   "Digital analytics",
+   "mkt",
+   [
+    "fct_web_session",
+    "fct_app_event",
+    "dim_device",
+    "digital_quote_funnel",
+    "digital_conversion",
+    "campaign_click"
+   ]
+  ],
+  [
+   "insurance",
+   "Customer & Marketing",
+   "mkt_pricing",
+   "Pricing analytics",
+   "mkt",
+   [
+    "fct_quote",
+    "fct_price_change",
+    "dim_rating_factor",
+    "pricing_elasticity",
+    "renewal_price_movement",
+    "quote_conversion"
+   ]
+  ],
+  [
+   "insurance",
+   "Customer & Marketing",
+   "mkt_contact_centre",
+   "Contact centre analytics",
+   "mkt",
+   [
+    "fct_call",
+    "dim_agent",
+    "call_outcome",
+    "call_wrapup_reason",
+    "contact_sentiment",
+    "complaint_contact"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "conf_claim",
+   "Conformed model: claim",
+   "conf",
+   [
+    "cc_claim",
+    "cc_exposure",
+    "cc_reserve_line",
+    "cc_transaction",
+    "cc_incident",
+    "cc_check",
+    "claim_status_history",
+    "claim_financial_summary"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "conf_policy",
+   "Conformed model: policy",
+   "conf",
+   [
+    "cc_policy",
+    "policy_term",
+    "policy_coverage",
+    "policy_risk",
+    "policy_premium",
+    "policy_transaction",
+    "policy_status_history"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "conf_party",
+   "Conformed model: party",
+   "conf",
+   [
+    "cc_contact",
+    "party",
+    "party_role",
+    "party_address",
+    "party_identifier"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "conf_product",
+   "Conformed model: product",
+   "conf",
+   [
+    "product",
+    "product_version",
+    "product_coverage",
+    "product_brand"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "claims_marts",
+   "Claims and policy marts",
+   "dm",
+   [
+    "dim_claim",
+    "dim_policy",
+    "dim_product",
+    "dim_party",
+    "fct_claim_transaction",
+    "fct_policy_premium",
+    "fct_claim_monthly",
+    "fct_written_premium"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "claims_insights",
+   "Claims insights",
+   "ci",
+   [
+    "ci_claim_cycle_time",
+    "ci_claim_leakage",
+    "ci_supplier_performance",
+    "ci_repair_cost",
+    "ci_claim_sentiment"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "fraud_detection",
+   "Fraud detection",
+   "fraud",
+   [
+    "fraud_alert",
+    "fraud_case",
+    "fraud_rule_hit",
+    "fraud_network_link",
+    "fraud_score",
+    "fraud_outcome"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "claims_reserving",
+   "Claims reserving",
+   "resv",
+   [
+    "resv_valuation",
+    "resv_case_reserve",
+    "resv_ibnr",
+    "resv_movement",
+    "resv_assumption"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "complaints",
+   "Complaints",
+   "cmp",
+   [
+    "complaint",
+    "complaint_event",
+    "complaint_root_cause",
+    "complaint_remediation"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "catastrophe_events",
+   "Catastrophe events",
+   "evt",
+   [
+    "evt_catastrophe",
+    "evt_claim_link",
+    "evt_weather_observation",
+    "evt_exposure_zone"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "claims_performance",
+   "Claims performance",
+   "cpt",
+   [
+    "cpt_handler_kpi",
+    "cpt_team_kpi",
+    "cpt_backlog",
+    "cpt_sla_breach"
+   ]
+  ],
+  [
+   "insurance",
+   "Claims & Policy",
+   "motor_repair",
+   "Motor repair analytics",
+   "rep",
+   [
+    "rep_repair",
+    "rep_parts",
+    "rep_repairer",
+    "rep_assessment"
+   ]
+  ],
+  [
+   "finance",
+   "Corporate & Finance",
+   "fin_foundation",
+   "Finance foundation",
+   "ffl",
+   [
+    "ffl_journal",
+    "ffl_ledger",
+    "ffl_cost_centre_view",
+    "ffl_period_close",
+    "ffl_allocation"
+   ]
+  ],
+  [
+   "finance",
+   "Corporate & Finance",
+   "fin_gl",
+   "General ledger reporting",
+   "gl",
+   [
+    "gl_balance",
+    "gl_journal_detail",
+    "gl_account_hierarchy",
+    "gl_variance",
+    "gl_trial_balance"
+   ]
+  ],
+  [
+   "finance",
+   "Corporate & Finance",
+   "claims_foundation",
+   "Claims foundation layer",
+   "cfl",
+   [
+    "cfl_claim",
+    "cfl_exposure",
+    "cfl_payment",
+    "cfl_reserve",
+    "cfl_claim_snapshot"
+   ]
+  ],
+  [
+   "finance",
+   "Corporate & Finance",
+   "reinsurance",
+   "Reinsurance",
+   "ri",
+   [
+    "ri_treaty",
+    "ri_cession",
+    "ri_recovery",
+    "ri_bordereau",
+    "ri_layer"
+   ]
+  ],
+  [
+   "finance",
+   "Corporate & Finance",
+   "legal_foundation",
+   "Legal foundation",
+   "lfl",
+   [
+    "lfl_matter",
+    "lfl_invoice",
+    "lfl_panel_firm",
+    "lfl_outcome"
+   ]
+  ],
+  [
+   "finance",
+   "Corporate & Finance",
+   "people_analytics",
+   "People analytics",
+   "hr",
+   [
+    "hr_headcount",
+    "hr_turnover",
+    "hr_position",
+    "hr_payroll_summary"
+   ]
+  ],
+  [
+   "finance",
+   "Corporate & Finance",
+   "procurement",
+   "Procurement",
+   "proc",
+   [
+    "proc_supplier",
+    "proc_contract",
+    "proc_spend",
+    "proc_invoice"
+   ]
+  ],
+  [
+   "finance",
+   "Corporate & Finance",
+   "data_science",
+   "Data science",
+   "ds",
+   [
+    "ds_feature_store",
+    "ds_model_score",
+    "ds_training_set",
+    "ds_model_monitor",
+    "calendar_temp"
+   ]
+  ],
+  [
+   "retail",
+   "Personal Lines",
+   "retail_insights",
+   "Personal lines insights",
+   "pl",
+   [
+    "pl_policy",
+    "pl_quote",
+    "pl_sale",
+    "pl_customer",
+    "pl_retention",
+    "pl_channel"
+   ]
+  ],
+  [
+   "retail",
+   "Personal Lines",
+   "retail_billing",
+   "Billing",
+   "bill",
+   [
+    "bill_customer_balance",
+    "bill_invoice",
+    "bill_payment_plan",
+    "bill_arrears"
+   ]
+  ],
+  [
+   "retail",
+   "Personal Lines",
+   "retail_voc",
+   "Voice of the customer",
+   "voc",
+   [
+    "voc_survey",
+    "voc_response",
+    "voc_verbatim",
+    "voc_nps_driver"
+   ]
+  ],
+  [
+   "intl",
+   "International",
+   "intl_insights",
+   "International insights",
+   "intl",
+   [
+    "intl_policy",
+    "intl_claim",
+    "intl_customer",
+    "intl_premium",
+    "intl_broker"
+   ]
+  ],
+  [
+   "sandbox",
+   "Business sandboxes",
+   "sbx_motor_claims",
+   "Sandbox: motor claims",
+   "sbx",
+   [
+    "mc_claim_extract",
+    "mc_repair_analysis",
+    "mc_total_loss",
+    "mc_adhoc_2024q1",
+    "mc_adhoc_2024q4"
+   ]
+  ],
+  [
+   "sandbox",
+   "Business sandboxes",
+   "sbx_actuarial",
+   "Sandbox: actuarial",
+   "sbx",
+   [
+    "act_triangle_paid",
+    "act_triangle_incurred",
+    "act_valuation_input",
+    "act_reserve_scenario"
+   ]
+  ],
+  [
+   "sandbox",
+   "Business sandboxes",
+   "sbx_pricing",
+   "Sandbox: pricing",
+   "sbx",
+   [
+    "pr_model_extract",
+    "pr_rate_test",
+    "pr_elasticity_study",
+    "pr_scratch"
+   ]
+  ]
+ ],
+ "datashares": [
+  {
+   "share": "hub_claims",
+   "producer": "hub",
+   "schemas": [
+    "src_claims"
+   ],
+   "consumers": [
+    "insurance",
+    "finance",
+    "sandbox"
+   ]
+  },
+  {
+   "share": "hub_reference",
+   "producer": "hub",
+   "schemas": [
+    "src_reference",
+    "src_corp_reference"
+   ],
+   "consumers": [
+    "insurance",
+    "finance",
+    "retail",
+    "intl",
+    "sandbox"
+   ]
+  },
+  {
+   "share": "hub_finance",
+   "producer": "hub",
+   "schemas": [
+    "src_finance"
+   ],
+   "consumers": [
+    "finance"
+   ]
+  },
+  {
+   "share": "hub_customer",
+   "producer": "hub",
+   "schemas": [
+    "src_customer"
+   ],
+   "consumers": [
+    "insurance",
+    "retail",
+    "intl"
+   ]
+  },
+  {
+   "share": "hub_policy",
+   "producer": "hub",
+   "schemas": [
+    "src_policy_admin"
+   ],
+   "consumers": [
+    "insurance",
+    "retail"
+   ]
+  },
+  {
+   "share": "conformed_models",
+   "producer": "insurance",
+   "schemas": [
+    "conf_claim",
+    "conf_policy",
+    "conf_party"
+   ],
+   "consumers": [
+    "finance",
+    "sandbox"
+   ]
+  }
+ ],
+ "feeds": [
+  [
+   "insurance",
+   "conf_claim",
+   "cc_claim",
+   "hub",
+   "src_claims",
+   "src_claim"
+  ],
+  [
+   "insurance",
+   "conf_claim",
+   "cc_exposure",
+   "hub",
+   "src_claims",
+   "src_exposure"
+  ],
+  [
+   "insurance",
+   "conf_claim",
+   "cc_reserve_line",
+   "hub",
+   "src_claims",
+   "src_reserve_line"
+  ],
+  [
+   "insurance",
+   "conf_claim",
+   "cc_transaction",
+   "hub",
+   "src_claims",
+   "src_transaction"
+  ],
+  [
+   "insurance",
+   "conf_claim",
+   "cc_incident",
+   "hub",
+   "src_claims",
+   "src_incident"
+  ],
+  [
+   "insurance",
+   "conf_claim",
+   "cc_check",
+   "hub",
+   "src_claims",
+   "src_check"
+  ],
+  [
+   "insurance",
+   "conf_policy",
+   "cc_policy",
+   "hub",
+   "src_policy_admin",
+   "pas_policy"
+  ],
+  [
+   "insurance",
+   "conf_policy",
+   "policy_premium",
+   "hub",
+   "src_policy_admin",
+   "pas_premium"
+  ],
+  [
+   "insurance",
+   "conf_party",
+   "cc_contact",
+   "hub",
+   "src_claims",
+   "src_contact"
+  ],
+  [
+   "insurance",
+   "conf_party",
+   "party",
+   "hub",
+   "src_customer",
+   "mdm_party"
+  ],
+  [
+   "insurance",
+   "conf_party",
+   "party_address",
+   "hub",
+   "src_customer",
+   "mdm_party_address"
+  ],
+  [
+   "insurance",
+   "conf_product",
+   "product",
+   "hub",
+   "src_reference",
+   "ref_product"
+  ],
+  [
+   "insurance",
+   "mkt_customer",
+   "dim_customer",
+   "hub",
+   "src_customer",
+   "mdm_golden_record"
+  ],
+  [
+   "insurance",
+   "mkt_customer",
+   "fct_customer_holding",
+   "insurance",
+   "conf_policy",
+   "cc_policy"
+  ],
+  [
+   "insurance",
+   "mkt_contact_centre",
+   "complaint_contact",
+   "insurance",
+   "complaints",
+   "complaint"
+  ],
+  [
+   "insurance",
+   "claims_marts",
+   "dim_claim",
+   "insurance",
+   "conf_claim",
+   "cc_claim"
+  ],
+  [
+   "insurance",
+   "claims_marts",
+   "dim_policy",
+   "insurance",
+   "conf_policy",
+   "cc_policy"
+  ],
+  [
+   "insurance",
+   "fraud_detection",
+   "fraud_case",
+   "insurance",
+   "conf_claim",
+   "cc_claim"
+  ],
+  [
+   "finance",
+   "fin_foundation",
+   "ffl_journal",
+   "hub",
+   "src_finance",
+   "fin_journal_line"
+  ],
+  [
+   "finance",
+   "fin_foundation",
+   "ffl_ledger",
+   "hub",
+   "src_finance",
+   "fin_ledger_balance"
+  ],
+  [
+   "finance",
+   "fin_gl",
+   "gl_account_hierarchy",
+   "hub",
+   "src_corp_reference",
+   "ref_gl_account"
+  ],
+  [
+   "finance",
+   "claims_foundation",
+   "cfl_claim",
+   "insurance",
+   "conf_claim",
+   "cc_claim"
+  ],
+  [
+   "finance",
+   "claims_foundation",
+   "cfl_exposure",
+   "insurance",
+   "conf_claim",
+   "cc_exposure"
+  ],
+  [
+   "finance",
+   "reinsurance",
+   "ri_recovery",
+   "hub",
+   "src_claims",
+   "src_transaction"
+  ],
+  [
+   "retail",
+   "retail_insights",
+   "pl_customer",
+   "hub",
+   "src_customer",
+   "mdm_party"
+  ],
+  [
+   "retail",
+   "retail_insights",
+   "pl_policy",
+   "hub",
+   "src_policy_admin",
+   "pas_policy"
+  ],
+  [
+   "retail",
+   "retail_insights",
+   "pl_quote",
+   "hub",
+   "src_policy_admin",
+   "pas_quote"
+  ],
+  [
+   "intl",
+   "intl_insights",
+   "intl_customer",
+   "hub",
+   "src_customer",
+   "mdm_party"
+  ],
+  [
+   "intl",
+   "intl_insights",
+   "intl_policy",
+   "hub",
+   "src_reference",
+   "ref_product"
+  ],
+  [
+   "sandbox",
+   "sbx_motor_claims",
+   "mc_claim_extract",
+   "insurance",
+   "conf_claim",
+   "cc_claim"
+  ],
+  [
+   "sandbox",
+   "sbx_motor_claims",
+   "mc_repair_analysis",
+   "hub",
+   "src_claims",
+   "src_check"
+  ],
+  [
+   "sandbox",
+   "sbx_actuarial",
+   "act_triangle_paid",
+   "insurance",
+   "conf_claim",
+   "cc_transaction"
+  ],
+  [
+   "sandbox",
+   "sbx_pricing",
+   "pr_model_extract",
+   "hub",
+   "src_reference",
+   "ref_product"
+  ]
+ ],
+ "generator": {
+  "domain_mix": {
+   "Hub": [
+    "clean",
+    "date"
+   ],
+   "Customer & Marketing": [
+    "win",
+    "str"
+   ],
+   "Claims & Policy": [
+    "date",
+    "win"
+   ],
+   "Corporate & Finance": [
+    "clean",
+    "date"
+   ],
+   "Personal Lines": [
+    "win",
+    "clean"
+   ],
+   "International": [
+    "str",
+    "clean"
+   ],
+   "Business sandboxes": [
+    "str",
+    "clean"
+   ]
+  },
+  "big_schema_prefixes": [
+   "conf_",
+   "claims_marts"
+  ],
+  "procedure_apps": [
+   "src_claims",
+   "src_finance",
+   "conf_claim",
+   "conf_policy",
+   "claims_marts",
+   "fraud_detection",
+   "claims_insights",
+   "claims_reserving",
+   "mkt_customer",
+   "mkt_pricing",
+   "claims_foundation",
+   "fin_foundation",
+   "reinsurance",
+   "retail_insights",
+   "intl_insights"
+  ],
+  "udf_apps": {
+   "conf_claim": [
+    [
+     "f_claim_age_days",
+     "event_date DATE, as_of DATE",
+     "BIGINT",
+     "SELECT DATEDIFF(day, $1, $2)"
+    ],
+    [
+     "f_brand_derivation",
+     "code VARCHAR, category VARCHAR",
+     "VARCHAR(30)",
+     "SELECT CASE WHEN $1 LIKE 'A%' THEN 'Brand A' WHEN $1 LIKE 'B%' THEN 'Brand B' WHEN $2 = 'Motor' THEN 'Brand C' ELSE 'Other' END"
+    ]
+   ],
+   "conf_policy": [
+    [
+     "f_policy_term_months",
+     "eff DATE, exp DATE",
+     "BIGINT",
+     "SELECT DATEDIFF(month, $1, $2)"
+    ]
+   ],
+   "mkt_pricing": [
+    [
+     "f_price_band",
+     "amount DECIMAL(18,2)",
+     "VARCHAR(10)",
+     "SELECT CASE WHEN $1 < 500 THEN 'LOW' WHEN $1 < 2000 THEN 'MID' ELSE 'HIGH' END"
+    ]
+   ],
+   "fin_foundation": [
+    [
+     "f_fiscal_year",
+     "d DATE",
+     "INTEGER",
+     "SELECT CASE WHEN DATE_PART(month, $1) >= 7 THEN DATE_PART(year, $1) + 1 ELSE DATE_PART(year, $1) END::INTEGER"
+    ]
+   ]
+  }
+ }
+}

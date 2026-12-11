@@ -3,7 +3,7 @@ usage: lb_fanout_job.py create|run   (needs WHEEL from lakebridge_wheel.env)"""
 import os, sys, json, dbsql
 ME, NAME = os.environ["USER_HOME"], f"{os.environ['PROJECT']}_lakebridge_reconcile_all_apps"
 folders = json.load(open("lakebridge_folders.json"))          # written by lb_config.py (keyed + __row folders)
-spec = {"name": NAME, "max_concurrent_runs": 1, "tags": {"lakebridge": "reconcile", "project": os.environ["PROJECT"]},
+spec = {"name": NAME, "max_concurrent_runs": 1, "tags": {"lakebridge": "reconcile", "migration_project": os.environ["PROJECT"]},
   "parameters": [{"name": "operation_name", "default": "reconcile"}],
   "environments": [{"environment_key": "reconcile_serverless", "spec": {"environment_version": "3", "dependencies": [os.environ["WHEEL"]]}}],
   "tasks": [{"task_key": "reconcile_apps", "for_each_task": {"inputs": json.dumps(folders), "concurrency": int(os.environ.get("LB_CONCURRENCY", "20")),

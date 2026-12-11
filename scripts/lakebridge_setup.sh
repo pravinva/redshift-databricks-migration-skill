@@ -1,7 +1,7 @@
 #!/bin/bash
 # Install Lakebridge CLI in a lakebox, apply the lakebox workarounds and the DESCRIBE patch,
 # build the patched wheel and upload it for the serverless reconcile jobs.
-# Reconstructed from run 2; run step by step the first time and check each result.
+# Reconstructed from a test run; run step by step the first time and check each result.
 set -euo pipefail
 source "$(dirname "$0")/env.sh"
 L=~/.databricks/labs/lakebridge
@@ -11,7 +11,7 @@ mkdir -p ~/pyshim; for n in python python3 python3.12; do cp "$SKILL_SCRIPTS/pys
 PATH=~/pyshim:$PATH databricks labs install lakebridge || { mkdir -p $L/lib && touch $L/lib/README.md; PATH=~/pyshim:$PATH databricks labs install lakebridge; }
 # 3. Python SDK does not send X-Databricks-Org-Id: inject via .pth in the Lakebridge venv
 SP=$(ls -d $L/state/venv/lib/python3*/site-packages)
-cp "$SKILL_SCRIPTS/_orgid_header.py" $SP/_orgid_header_hook.py; echo "import _orgid_header_hook" > $SP/_orgid_header_hook.pth
+cp "$SKILL_SCRIPTS/_orgid_header.py" $SP/_mig_orgid.py; echo "import _mig_orgid" > $SP/_mig_orgid.pth
 # 4. DESCRIBE patch (information_schema lookup: 300-960 s/table on a busy metastore -> 0.5 s)
 F=$L/lib/src/databricks/labs/lakebridge/reconcile/connectors/databricks.py
 grep -q "_get_describe_query(catalog, schema, table)" $F || patch $F "$SKILL_SCRIPTS/lakebridge_describe_patch.diff"

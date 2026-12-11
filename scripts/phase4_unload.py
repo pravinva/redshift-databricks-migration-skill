@@ -4,20 +4,21 @@ If UNLOAD_EXTERNAL=1 the bucket is a UC external location and phase 5 reads s3:/
 Otherwise files are relayed S3 -> lakebox -> UC volume (fine up to a few tens of GB)."""
 import os, sys, json, manifest, rs, glob, subprocess, concurrent.futures as cf, dbsql, requests
 B, ROLE, CAT = os.environ["BUCKET"], os.environ["IAM_ROLE"], os.environ["CATALOG"]
+PFX = os.environ.get("UNLOAD_PREFIX", "unload").strip("/")   # multi-cluster: unload/<cluster> in one shared bucket
 man = manifest.load()
 only = sys.argv[1:]  # optional schema.table filter
 jobs = [(A["schema"], m["table"], m.get("rows") or 0) for A in man["apps"].values() for m in A["tables"] if not only or f"{A['schema']}.{m['table']}" in only]
 def unload(j):
     s, t, n = j; c = rs.connect(); k = c.cursor()
     par = "PARALLEL ON MAXFILESIZE 256 MB" if n > int(os.environ.get("PARALLEL_ROWS", "5000000")) else "PARALLEL OFF"
-    k.execute(f"""UNLOAD ('SELECT * FROM "{s}"."{t}"') TO 's3://{B}/unload/{s}.{t}/part_' IAM_ROLE '{ROLE}' FORMAT PARQUET {par} ALLOWOVERWRITE""")
+    k.execute(f"""UNLOAD ('SELECT * FROM "{s}"."{t}"') TO 's3://{B}/{PFX}/{s}.{t}/part_' IAM_ROLE '{ROLE}' FORMAT PARQUET {par} ALLOWOVERWRITE""")
     c.close(); return j
 if os.environ.get("UPLOAD_ONLY") != "1":
     with cf.ThreadPoolExecutor(int(os.environ.get("THREADS", "16"))) as ex: done = list(ex.map(unload, jobs))
     print("unloaded", len(done), flush=True)
-    if os.environ.get("UNLOAD_EXTERNAL") == "1": print(f"[PHASE 4] tables={len(jobs)} unloaded to s3://{B}/unload/ (external location)"); sys.exit(0)
+    if os.environ.get("UNLOAD_EXTERNAL") == "1": print(f"[PHASE 4] tables={len(jobs)} unloaded to s3://{B}/{PFX}/ (external location)"); sys.exit(0)
     os.makedirs("unload", exist_ok=True)
-    subprocess.run(["aws", "s3", "sync", f"s3://{B}/unload/", "unload/", "--quiet", "--delete"] , check=True)
+    subprocess.run(["aws", "s3", "sync", f"s3://{B}/{PFX}/", "unload/", "--quiet", "--delete"] , check=True)
 H = {"Authorization": f"Bearer {os.environ['DATABRICKS_TOKEN']}", "X-Databricks-Org-Id": os.environ["DATABRICKS_WORKSPACE_ID"]}
 host = os.environ["DATABRICKS_HOST"].rstrip("/")
 def upload(j):

@@ -17,16 +17,20 @@ dbt_conventions.yml (optional) overrides: layer_rules [{match: REGEX, layer: L}]
 materialized {layer: view|table}, packages [...], descriptions {schema.object: text}.
 GETDATE()/SYSDATE stay as the R10 expression (UTC wall clock as TIMESTAMP_NTZ): {{ dbt.current_timestamp() }} returns a
 session-time-zone TIMESTAMP on Databricks, which changes results."""
-import os, re, sys, json, argparse, collections, shutil
+import os, re, sys, glob, json, argparse, collections, shutil
 import sqlglot, yaml
 import manifest, convert_v5 as C
 
 ap = argparse.ArgumentParser()
 ap.add_argument("--out", default="dbt"); ap.add_argument("--name", default=re.sub(r"\W+", "_", os.environ.get("PROJECT", "migration")).lower())
 ap.add_argument("--conventions", default="dbt_conventions.yml"); ap.add_argument("--allow-pending", action="store_true")
+ap.add_argument("--application", default=None, help="application name for project/repo name patterns (data-vault conventions); default: --name")
 a = ap.parse_args()
 CAT = os.environ["CATALOG"]; UTIL = os.environ.get("UTIL_SCHEMA", C.TPFX + "util")
 conv = yaml.safe_load(open(a.conventions)) if os.path.exists(a.conventions) else {}
+DV = conv if conv.get("folder_structure") in ("data_vault", "modelling_agnostic") else None   # customer conventions (dbt_conventions_datavault.yml, dbt_conventions_gate1.yml)
+if DV:                                                                    # scaffold the standard project first, then refit it
+    conv = {}; a.name = "_base_" + a.name
 man = manifest.load()
 rep = json.load(open("sql/convert_report.json")) if os.path.exists("sql/convert_report.json") else {}
 pending = rep.get("needs_review", [])
@@ -54,6 +58,12 @@ for app, A in man["apps"].items():
         elif e["kind"] == "UDF": udfs.append(item)
         else: scripts.append(item)
 def ident(x): return re.sub(r"\W+", "_", x).lower()
+def extra_tags(app, obj):
+    """Multi-cluster estates: wave_<N> (wave_plan.json via wave_manifest.py) and the source server, for --select tag:wave_2."""
+    A = man["apps"][app]; t = []
+    if obj.get("wave"): t.append(f"wave_{obj['wave']}")
+    if A.get("source_cluster"): t.append(f"server_{ident(A['source_cluster'])}")
+    return t
 def mname(ts, o): it = models[(ts, o)]; return ident(f"{it['app']}__{o}")
 def jsafe(sql):
     """Keep literal Jinja delimiters in SQL text (regex quantifiers, comments) from being rendered."""
@@ -101,7 +111,7 @@ for key, it in models.items():
     if mat == "table":
         cfg.append("tblproperties={'delta.feature.timestampNtz': 'supported'}")
         if I["cluster"]: cfg.append(f"liquid_clustered_by={I['cluster']}")
-    cfg.append(f"tags=['{ident(it['app'])}', '{L}', '{e['kind'].lower()}']")
+    cfg.append("tags=[" + ", ".join(f"'{t}'" for t in [ident(it['app']), L, e['kind'].lower()] + extra_tags(it['app'], e)) + "]")
     name = prefix.get(L, "") + mname(*key)
     hdr = (f"-- Migrated from Redshift {it['schema']}.{e['object']} ({e['kind']}); converted by {it['by']} (playbook v5).\n"
            f"-- Source: estate/etl/{it['schema']}/{e['file']}\n")
@@ -124,6 +134,7 @@ for (ts, t), b in sorted(base.items()):
     m = b["m"]; tb = {"name": t, "description": f"Migrated from Redshift {b['schema']}.{m['table']} ({m.get('rows', 0):,} rows at migration)."}
     k = m.get("key") or []
     if len(k) == 1: tb["columns"] = [{"name": k[0], "data_tests": ["not_null", "unique"]}]
+    if extra_tags(b["app"], m): tb["config"] = {"tags": extra_tags(b["app"], m)}
     src[ts].append(tb)
 yaml.safe_dump({"version": 2, "sources": [{"name": ts, "database": CAT, "schema": ts, "tables": tbs} for ts, tbs in src.items()]},
                open(f"{P}/models/staging/_sources.yml", "w"), sort_keys=False, width=200)
@@ -177,7 +188,7 @@ def retarget(sql, own):
 udf_sql = [open("sql/ddl/_util/rs_initcap.sql").read()] if os.path.exists("sql/ddl/_util/rs_initcap.sql") else []
 udf_sql += [it["text"] for it in udfs]
 open(f"{P}/macros/udfs/create_udfs.sql", "w").write(stmt_macro("create_udfs", [retarget(x, set()) for x in udf_sql], "Redshift-compatible UDFs (rs_initcap + migrated SQL UDFs); runs on-run-start"))
-dep_all, call_all = [], []
+dep_all, call_all = [], []; by_wave = collections.defaultdict(list)
 for it in procs:
     parts = [p.strip() for p in it["text"].split("--@@") if p.strip()]
     own = {(it["ts"], it["e"]["object"].lower())} | ({(it["ts"], it["e"]["output"].lower())} if it["e"].get("output") else set())
@@ -195,12 +206,14 @@ for it in procs:
     open(f"{P}/macros/procedures/{n}.sql", "w").write(stmt_macro(f"deploy__{n}", deploy, f"Redshift {it['schema']}.{it['e']['object']} (PL/pgSQL) as a Databricks SQL procedure")
                                                     + stmt_macro(f"call__{n}", calls, f"Representative CALLs for {it['e']['object']}"))
     dep_all.append(f"deploy__{n}"); call_all.append(f"call__{n}")
+    if it["e"].get("wave"): by_wave[it["e"]["wave"]].append(n)
 for it in scripts:
     n = ident(f"{it['app']}__{it['e']['object']}")
     open(f"{P}/macros/scripts/{n}.sql", "w").write(stmt_macro(f"script__{n}", [retarget(p, set()) for p in it["text"].split("--@@") if p.strip()],
                                                  f"Redshift ETL script {it['e']['file']}: candidate for an incremental model"))
 def caller(name, ms): return f"{{% macro {name}() %}}\n" + "".join(f"  {{{{ {m}() }}}}\n" for m in ms) + "{% endmacro %}\n"
-open(f"{P}/macros/procedures/_all.sql", "w").write(caller("deploy_procedures", dep_all) + caller("run_procedure_calls", call_all))
+open(f"{P}/macros/procedures/_all.sql", "w").write(caller("deploy_procedures", dep_all) + caller("run_procedure_calls", call_all)
+    + "".join(caller(f"deploy_procedures_wave_{w}", [f"deploy__{n}" for n in ns]) + caller(f"run_procedure_calls_wave_{w}", [f"call__{n}" for n in ns]) for w, ns in sorted(by_wave.items())))
 open(f"{P}/macros/scripts/_all.sql", "w").write(caller("run_scripts", [f"script__{ident(it['app'] + '__' + it['e']['object'])}" for it in scripts]))
 
 # ---------------- project, profile, packages ----------------
@@ -239,3 +252,30 @@ Build into side-by-side schemas for a dry run: `--vars '{{schema_suffix: _dbt}}'
 json.dump({"project": P, "models": len(models), "layers": counts, "sources": len(base), "procedures": len(procs), "scripts": len(scripts),
            "udfs": len(udf_sql), "pending_review": len(pending)}, open("dbt_scaffold.json", "w"), indent=1, default=dict)
 print(f"[DBT SCAFFOLD] {P}: models={len(models)} {dict(counts)} sources={len(base)} procedures={len(procs)} scripts={len(scripts)} udfs={len(udf_sql)} pending_review={len(pending)}")
+
+# ---------------- customer conventions: refit the scaffolded project (dbt_refit.py) ----------------
+if DV:
+    import subprocess, conventions as K
+    SK = os.path.dirname(os.path.abspath(__file__))
+    app = a.application or a.name[len("_base_"):]
+    smap = {C.tgt_schema(A["schema"]): A["schema"] for A in man["apps"].values()}
+    cfg = K.resolve(DV, app, CAT, C.TPFX, usage_files=["usage.json", "clusters/*/usage.json"]); cfg["schema_map"] = smap
+    rdir = os.path.join(a.out, "_refit"); os.makedirs(rdir, exist_ok=True)
+    cols = {f"{C.tgt_schema(A['schema'])}.{m['table']}": [[c, ""] for c in m.get("cols", [])] for A in man["apps"].values() for m in A["tables"]}
+    json.dump(cols, open(f"{rdir}/columns.json", "w")); yaml.safe_dump(cfg, open(f"{rdir}/conventions.resolved.yml", "w"), sort_keys=False, width=140)
+    keys = {}                                               # procedure output tables: keyed by the column each CALL deletes / re-inserts
+    for A in man["apps"].values():
+        for e in A["etl"]:
+            if e["kind"] != "PROC": continue
+            for f in glob.glob(f"clusters/*/estate/etl/{A['schema']}/{e['file']}") + [f"estate/etl/{A['schema']}/{e['file']}"]:
+                if not os.path.exists(f): continue
+                for mm in re.finditer(r'DELETE\s+FROM\s+"?(\w+)"?\."?(\w+)"?\s+WHERE\s+\(?\s*"?(\w+)"?\s*=\s*"?p_\w+', open(f).read(), re.I):
+                    keys[f"{C.tgt_schema(mm.group(1))}.{mm.group(2)}"] = [mm.group(3)]
+                break
+    json.dump(keys, open(f"{rdir}/keys.json", "w"), indent=1)
+    outp = os.path.join(a.out, cfg["repo"])
+    r = subprocess.run([sys.executable, f"{SK}/dbt_refit.py", "--src", P, "--out", outp, "--conventions", f"{rdir}/conventions.resolved.yml", "--columns", f"{rdir}/columns.json", "--keys", f"{rdir}/keys.json"],
+                       capture_output=True, text=True)
+    print(r.stdout.strip() or r.stderr.strip()[-2000:])
+    if r.returncode: sys.exit(r.returncode)
+    print(f"[DBT SCAFFOLD] conventions {a.conventions}: project {cfg['project']} in {outp} (base project kept in {P})")

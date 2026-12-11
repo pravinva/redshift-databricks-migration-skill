@@ -1,0 +1,64 @@
+# Example dbt conventions for the Gate 1 accelerator: modelling-agnostic (the modelling approach is a Gate 1 decision).
+# Same standards as dbt_conventions_datavault.yml, but no Raw Vault (h_/l_/s_), Business Vault or bre layer:
+# staging (stg_, schema datavault_stg) and marts (dim_ / fct_) only.
+customer: example
+project_name_pattern: "dbt_{application_name}"
+repo_name_pattern: "dbt-{application-name}"
+
+folder_structure: modelling_agnostic
+layers:
+  sources:
+    folder: "models/sources/{domain}"
+  stage:
+    folder: "models/stage/{domain}"
+    prefix: "stg_"
+    schema: "datavault_stg"
+  marts:
+    folder: "models/marts"
+    subfolders: ["dims", "facts"]
+    prefixes:
+      dims: "dim_"
+      facts: "fct_"
+    schema: null  # use default
+
+catalogue_pattern: "{env}_analytics"
+audit_schema_pattern: "audit_{env}.dbt_audit_{project_name}"
+
+sql_style:
+  keywords: lowercase
+  identifiers: lowercase
+  import_ctes: true
+
+yaml_file_prefix: "_"
+
+packages:
+  - name: dbt-labs/dbt_utils
+    version: ">=1.0.0,<2.0.0"
+  - name: calogica/dbt_expectations
+    version: ">=0.10.0,<1.0.0"
+  - name: elementary-data/elementary
+    version: ">=0.15.0,<1.0.0"
+  - name: dbt-labs/dbt_project_evaluator
+    version: ">=0.8.0,<1.0.0"
+
+testing:
+  mandatory:
+    - not_null_on_pk: true
+    - unique_on_pk: true
+    - unique_combination_for_composite_keys: true
+  packages_to_use: ["dbt_utils", "dbt_expectations"]
+
+linting:
+  sqlfluff: true
+  dbt_project_evaluator: true
+  flake8: true
+
+source_freshness:
+  derive_from_stl_query: true
+
+incremental_detection:
+  enabled: true
+  timestamp_columns: ["updated_at", "modified_date", "last_modified", "etl_timestamp", "load_date", "updated_ts"]
+
+mart_rule: joins
+sqlfluff_ignore_words: [row_count]

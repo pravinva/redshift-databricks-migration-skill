@@ -1,0 +1,145 @@
+# Example customer dbt conventions for a claims migration (input to dbt_refit.py). Replace every value for your customer.
+convention_name: Example dbt conventions (Data Vault layout)
+project: dbt_claims_migration
+repo: dbt-claims-migration
+domain_from_schema: '^mig_(.*)$'
+sources_folder: sources
+staging_catalog: migration_demo_staging
+application_schema: 'mig_{domain}'        # marts keep the Redshift object name in the application schema
+
+stage: {prefix: stg_, folder: stage, materialized: view}
+
+# First match on the converted object's Redshift name wins.
+layer_rules:
+  - {match: '^dim_', layer: dims, prefix: dim_, strip: '^dim_', path: marts/dims}
+  - {match: '^(fct_|rpt_)', layer: facts, prefix: fct_, strip: '^fct_', path: marts/facts}
+  # views / CTAS joining 2+ tables are marts (fct_ when they aggregate, dim_ otherwise)
+  - {match: '.*', joins_min: 2, aggregates: true, layer: facts, prefix: fct_, strip: '^$', path: marts/facts}
+  - {match: '.*', joins_min: 2, aggregates: false, layer: dims, prefix: dim_, strip: '^$', path: marts/dims}
+  - {match: '.*', layer: bre, prefix: bre_, strip: '^$', path: '{domain}/bre'}
+
+layer_schemas: {stage: datavault_stg, hubs: datavault, links: datavault, sats: datavault, bv_sats: datavault, bre: datavault_bre}
+empty_layer_paths: ['{domain}/raw_vault/hubs', '{domain}/raw_vault/links', '{domain}/raw_vault/sats', '{domain}/business_vault/sats']
+
+# Generic -> package-specific names (applied to source table names; identifier keeps the physical table)
+source_renames: {claims: cc_claim, policies: cc_policy, exposures: cc_exposure, reserve_lines: cc_reserve_line, transactions: cc_transaction, contacts: cc_contact}
+
+packages:
+  - {package: dbt-labs/dbt_utils, version: ['>=1.0.0', '<2.0.0']}
+  - {package: calogica/dbt_expectations, version: ['>=0.10.0', '<1.0.0']}
+  - {package: elementary-data/elementary, version: ['>=0.15.0', '<1.0.0']}
+  - {package: dbt-labs/dbt_project_evaluator, version: ['>=0.8.0', '<1.0.0']}
+
+# Loaded once by the migration; this is the placeholder SLA for the ongoing sync (test OP-7), to be agreed.
+source_freshness: {warn_after: {count: 24, period: hour}}
+
+flags: {}
+# dbt_project_evaluator has no `evaluate` run-operation in 0.x; its issues print at the end of dbt build / dbt test
+on_run_end: ["{{ dbt_project_evaluator.print_dbt_project_evaluator_issues() }}"]
+vars:
+  # dbt_project_evaluator: the customer's layers instead of staging/intermediate/marts
+  model_types: [staging, intermediate, marts, raw_vault, business_vault]
+  staging_folder_name: stage
+  staging_prefixes: [stg_]
+  intermediate_folder_name: bre
+  intermediate_prefixes: [bre_]
+  marts_folder_name: marts
+  marts_prefixes: [fct_, dim_]
+  raw_vault_folder_name: raw_vault
+  raw_vault_prefixes: [h_, l_, s_]
+  business_vault_folder_name: business_vault
+  business_vault_prefixes: [s_bv_]
+  # evaluate this project only; elementary's own models follow elementary's conventions
+  exclude_packages: [elementary]
+package_model_config:
+  elementary: {+schema: elementary}
+  dbt_project_evaluator: {+schema: dbt_project_evaluator}
+
+sqlfluff: |
+  [sqlfluff]
+  dialect = databricks
+  templater = jinja
+  max_line_length = 120
+  # AM04: the import-CTE pattern (select * from source / renamed / final) is the convention itself
+  # ST06: reorders select columns (simple first); column order is part of each migrated object's contract
+  exclude_rules = AM04, ST06
+
+  [sqlfluff:templater:jinja]
+  apply_dbt_builtins = True
+  library_path = .sqlfluff_lib
+
+  [sqlfluff:indentation]
+  tab_space_size = 4
+  indented_joins = False
+
+  [sqlfluff:rules:capitalisation.keywords]
+  capitalisation_policy = lower
+  [sqlfluff:rules:capitalisation.identifiers]
+  extended_capitalisation_policy = lower
+  [sqlfluff:rules:capitalisation.functions]
+  extended_capitalisation_policy = lower
+  [sqlfluff:rules:capitalisation.literals]
+  capitalisation_policy = lower
+  [sqlfluff:rules:capitalisation.types]
+  extended_capitalisation_policy = lower
+  # row_count is a column name the migrated objects already expose (contract with consumers)
+  [sqlfluff:rules:references.keywords]
+  ignore_words = row_count
+  [sqlfluff:rules:aliasing.table]
+  aliasing = explicit
+  [sqlfluff:rules:aliasing.column]
+  aliasing = explicit
+
+extra_files:
+  .sqlfluff_lib/target.py: |
+    # Stand-in for dbt's `target` when SQLFluff renders models with the jinja templater ({{ target.catalog }}).
+    catalog = "migration_demo"
+    schema = "mig_util"
+    name = "prod"
+  README.md: |
+    # dbt-claims-migration
+
+    dbt Core project `dbt_claims_migration`: a Redshift estate migrated to Databricks and refit to the customer's dbt conventions.
+
+    ## Layout (Data Vault)
+    ```
+    models/
+      sources/<domain>/            _<domain>__sources.yml   (base tables loaded from Redshift)
+      stage/<domain>/              stg_<domain>__<table>     (one per source table; import CTEs source -> renamed)
+      <domain>/raw_vault/          hubs/ links/ sats/        (generated by the customer's modelling tool; empty here)
+      <domain>/business_vault/     sats/                     (s_bv_*; empty here)
+      <domain>/bre/                bre_<domain>__<entity>    (converted Redshift views / CTAS: business rules)
+      marts/dims/  marts/facts/    dim_* / fct_*             (alias = the Redshift object name, in mig_<domain>)
+    ```
+    Schemas: stage -> `datavault_stg`; raw vault and business vault -> `datavault`; BRE -> `datavault_bre`; marts -> the
+    application schema `mig_<domain>`. Set in `dbt_project.yml` (`+schema` for stage, `vars.layer_schemas` for the rest)
+    and applied by `macros/generate_schema_name.sql` (custom schema as-is, no target prefix).
+
+    Every model has a primary-key test (`unique` + `not_null`, or `dbt_utils.unique_combination_of_columns`) and a
+    one-model, underscore-prefixed YAML file next to it.
+
+    ## Targets
+    - `prod`: catalog `migration_demo` (the reconciled objects).
+    - `staging`: catalog `migration_demo_staging` (validation builds; sources still read the prod base tables).
+
+    ## Validate
+    ```bash
+    dbt deps
+    dbt parse                      # 0 errors; 0 deprecations in this project
+    dbt build --target staging     # models, tests, elementary, dbt_project_evaluator (issues print at the end)
+    sqlfluff lint models/          # 0 violations (.sqlfluff: databricks dialect, lower case everywhere)
+    ```
+    dbt_project_evaluator 0.x has no `evaluate` run-operation; its rules run as tests inside `dbt build` and
+    `print_dbt_project_evaluator_issues` lists any violations at the end of the run.
+
+    ## dbt Cloud readiness
+    The output project is structured for import into dbt Cloud. Models, tests, YAML, and packages are compatible. The
+    orchestration layer (CI pipeline, scheduler job definitions) is configured by the platform team. A typical chain:
+    pull request -> CI (lint, parse, state:modified+ build) -> dbt Cloud job -> Databricks execution, started by the scheduler. Credentials: `profiles.yml` reads the token from `DATABRICKS_TOKEN`; dbt Cloud uses
+    its own connection settings instead.
+
+    ## Notes
+    - `calogica/dbt_expectations` (and its dependency `calogica/dbt_date`) now redirect to `metaplane/*`; `dbt deps` warns.
+    - dbt_project_evaluator 0.14.3 (latest < 1.0.0) carries 5 parse deprecations in its own YAML; 1.x fixes them.
+    - Procedures are macros (`dbt run-operation deploy_procedures`, `run_procedure_calls`), unchanged from the migration.
+
