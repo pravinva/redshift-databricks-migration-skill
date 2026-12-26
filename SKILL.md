@@ -81,7 +81,7 @@ Use this when the customer wants dbt instead of raw SQL. The conversion rules ar
   (`system.information_schema`) took 170–255 s per schema on a busy test workspace and hit UC rate limits.
 - **Dry run.** Use `--vars '{schema_suffix: _dbt}'` to build into side-by-side schemas, then compare with an existing raw-SQL migration.
 - **Fix loop.** Edit the model in `dbt/<name>/models/...`, run `dbt build --select <model>`, then reconcile again.
-- **Report.** Add `python $SK/dbt_results.py dbt/<name> dbt_results.json` (models and tests by status, test pass rate, failures, slowest nodes).
+- **Report.** Add `python $SK/dbt_results.py dbt/<name> dbt_results.json` (models and tests by status, test pass rate, failures, slowest nodes). For a job run, first `python $SK/dbt_job.py results` (waits for the run, saves `dbt_runs/<run id>.json`), then pass that file to `dbt_results.py`. Do it after every run, failed ones included: the first test run is kept in `dbt_results_first.json`.
 - **Profiles.** Local runs use the generated `profiles.yml` (token from the environment; `?o=<workspace id>` on the HTTP path for unified hosts). The job's dbt task
   generates its own profile from the warehouse, so no token goes into the project.
 
